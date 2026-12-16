@@ -1,0 +1,35 @@
+name: Feature Request
+description: Propose a new capability or improvement for Rayspay
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Reminder:** Rayspay runs in **TEST MODE ONLY** with **FAKE MONEY**. Features must never introduce real payment credentials or live financial integrations.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - services/ledger
+        - services/gateway
+        - services/simulator
+        - dashboard
+        - docs / repo / CI
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior or design you have in mind.
+    validations:
+      required: true
