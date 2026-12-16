@@ -17,6 +17,7 @@ Rayspay combines double-entry ledger accounting and reliable webhook infrastruct
 4. **Dashboard (`dashboard`)**: React + Vite developer console for inspecting test payments, ledger entries, and webhook deliveries.
 5. **Payment Lifecycle**: Payments transition across `created`, `authorized`, `captured`, `failed`, and `refunded` states.
 6. **Documentation (`docs`)**: Architecture specifications and operational runbooks — see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
+7. **v1 Design (`docs/DESIGN.md`)**: Detailed v1 system design, money rules, API contract, and build order — see [docs/DESIGN.md](./docs/DESIGN.md).
 
 ## Related Projects
 

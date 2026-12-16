@@ -2,6 +2,8 @@
 
 > **TEST MODE ONLY — FAKE MONEY.** Rayspay never processes real currency, real cards, or real bank accounts.
 
+See [docs/DESIGN.md](./DESIGN.md) for the full v1 system design, money rules, API contract, and build order.
+
 ## Planned Components
 
 | Component | Path | Planned Stack | Responsibility |
