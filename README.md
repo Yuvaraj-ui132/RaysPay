@@ -11,8 +11,8 @@ Rayspay combines double-entry ledger accounting and reliable webhook infrastruct
 
 ## Planned Architecture
 
-1. **Gateway (`services/gateway`)**: Node 20, Express 5, MongoDB, and Redis API edge and webhook delivery engine adapted from [hookmend](https://github.com/Yuvaraj-ui132/hookmend).
-2. **Ledger (`services/ledger`)**: Java 21, Spring Boot, and PostgreSQL double-entry ledger and payment state core adapted from [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard).
+1. **Gateway (`services/gateway`)**: Node 20, Express 5, MongoDB, and Redis API edge and webhook delivery engine built on [hookmend](https://github.com/Yuvaraj-ui132/hookmend).
+2. **Ledger (`services/ledger`)**: Java 21, Spring Boot, and PostgreSQL double-entry ledger and payment state core built on [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard).
 3. **Simulator (`services/simulator`)**: Deterministic fake processor returning synthetic authorization, capture, failure, and refund outcomes.
 4. **Dashboard (`dashboard`)**: React + Vite developer console for inspecting test payments, ledger entries, and webhook deliveries.
 5. **Payment Lifecycle**: Payments transition across `created`, `authorized`, `captured`, `failed`, and `refunded` states.

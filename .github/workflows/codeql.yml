@@ -1,12 +1,8 @@
+# Enable the push, pull_request and schedule triggers again when the first JavaScript or Java source files are added (see docs/ARCHITECTURE.md).
 name: CodeQL
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
-    branches: ["main"]
-  schedule:
-    - cron: "30 3 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read

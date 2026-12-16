@@ -6,8 +6,8 @@
 
 | Component | Path | Planned Stack | Responsibility |
 | --- | --- | --- | --- |
-| **Ledger Service** | `services/ledger` | Java 21, Spring Boot, PostgreSQL | Double-entry accounting, immutable ledger entries, payment state persistence (adapted from [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard)). |
-| **Gateway Service** | `services/gateway` | Node 20, Express 5, MongoDB, Redis | Public test API, request validation, idempotency caching, and reliable webhook delivery (adapted from [hookmend](https://github.com/Yuvaraj-ui132/hookmend)). |
+| **Ledger Service** | `services/ledger` | Java 21, Spring Boot, PostgreSQL | Double-entry accounting, immutable ledger entries, payment state persistence (built on [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard)). |
+| **Gateway Service** | `services/gateway` | Node 20, Express 5, MongoDB, Redis | Public test API, request validation, idempotency caching, and reliable webhook delivery (built on [hookmend](https://github.com/Yuvaraj-ui132/hookmend)). |
 | **Payment Simulator** | `services/simulator` | Simulated processor | Synthetic authorization, capture, failure, and refund responses with configurable test scenarios. |
 | **Dashboard** | `dashboard` | React, Vite | Developer console for inspecting test payments, ledger balances, and webhook logs. |
 
@@ -29,3 +29,7 @@ created ──▶ authorized ──▶ captured ──▶ refunded
    ▼            ▼
  failed       failed
 ```
+
+## Build rules
+
+Rayspay consumes LedgerGuard and hookmend as services at pinned released versions; their code is not copied into this repo.
