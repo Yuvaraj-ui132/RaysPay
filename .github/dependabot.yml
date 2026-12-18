@@ -45,6 +45,21 @@ updates:
         update-types:
           - "version-update:semver-major"
 
+  - package-ecosystem: "maven"
+    directory: "/services/payments"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 2
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+
   - package-ecosystem: "docker"
     directory: "/"
     schedule:

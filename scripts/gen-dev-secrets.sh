@@ -31,6 +31,8 @@ while [ "${audit_secret}" = "${jwt_secret}" ]; do
   audit_secret="$(gen_hex_32)"
 done
 db_password="$(gen_hex_24)"
+payments_db_password="$(gen_hex_24)"
+payments_admin_token="$(gen_hex_32)"
 
 umask 077
 cat > "${ENV_FILE}" <<EOF
@@ -46,6 +48,12 @@ POSTGRES_PASSWORD=${db_password}
 JWT_SECRET=${jwt_secret}
 AUDIT_HMAC_SECRET=${audit_secret}
 LEDGERGUARD_SECURITY_JWT_ISSUER=ledgerguard
+
+PAYMENTS_PORT=8080
+PAYMENTS_DB=rayspay_payments_test
+PAYMENTS_DB_USER=rayspay_payments
+PAYMENTS_DB_PASSWORD=${payments_db_password}
+PAYMENTS_ADMIN_TOKEN=${payments_admin_token}
 EOF
 
 chmod 600 "${ENV_FILE}"

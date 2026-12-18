@@ -23,14 +23,16 @@ The `.env` file is git-ignored and holds random local secrets (`JWT_SECRET`, `AU
 .\scripts\gen-dev-secrets.ps1
 ```
 
-## 2. Start PostgreSQL and LedgerGuard `v1.0.1`
+## 2. Start PostgreSQL, LedgerGuard `v1.0.1`, and Payments Service
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
 ```
 
-- PostgreSQL (`pgvector/pgvector:0.8.7-pg16`) is internal to the Docker network (no host port published).
+- PostgreSQL (`pgvector/pgvector:0.8.7-pg16`) is internal to the Docker network (no host port published). On a fresh volume, `infra/postgres/init/01-init-payments-db.sh` runs via `/docker-entrypoint-initdb.d` to create the separate `rayspay_payments_test` database and `rayspay_payments` user.
+  - **Important:** `docker-entrypoint-initdb.d` scripts run **only when the Postgres data volume is empty**. If you already have an existing volume from an earlier run, recreate it with `docker compose --env-file .env -f infra/docker-compose.yml down -v` before starting again. In production, LedgerGuard and `services/payments` run against separate database instances.
 - LedgerGuard (`ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1`) listens on `http://127.0.0.1:8081` only (`LEDGER_PORT`), with Kafka, AI triage, and `/api/v1/dev/token` disabled. `v1.0.1` fixed the `v1.0.0` Metaspace startup issue (default `-XX:MaxMetaspaceSize=192m`), so no `JAVA_OPTS` override is needed.
+- `services/payments` listens on `http://127.0.0.1:8080` only (`PAYMENTS_PORT`).
 
 ## 3. Run the contract smoke test
 
