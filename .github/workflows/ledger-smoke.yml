@@ -27,7 +27,7 @@ jobs:
       - name: Generate local development secrets
         run: bash scripts/gen-dev-secrets.sh
 
-      - name: Start PostgreSQL and LedgerGuard v1.0.0
+      - name: Start PostgreSQL and LedgerGuard v1.0.1
         run: docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
 
       - name: Run LedgerGuard contract smoke test

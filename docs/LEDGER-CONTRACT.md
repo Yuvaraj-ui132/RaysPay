@@ -1,6 +1,6 @@
-# Rayspay–LedgerGuard REST Contract (`v1.0.0`)
+# Rayspay–LedgerGuard REST Contract (`v1.0.1`)
 
-Pinned image: `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.0` (derived from LedgerGuard `docs/INTEGRATION.md` at tag `v1.0.0`, commit `139376d`).
+Pinned image: `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1` (tag `v1.0.1`, commit `1ac34cc`; REST endpoints unchanged from `v1.0.0` `docs/INTEGRATION.md`).
 
 | Call | Method & Path | Required Headers | Required JWT Role(s) | Key Request & Response Fields |
 | --- | --- | --- | --- | --- |
@@ -13,6 +13,6 @@ Pinned image: `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.0` (derived from LedgerGua
 ## Contract Notes
 
 - **Service JWTs:** Signed with HS256 using the shared secret (`sub`, `roles`, `iss`, `iat`, `exp`).
-- **Persistence:** `services/payments` must persist the returned `journalEntryId` on every capture and refund, and account `id` on account creation, because LedgerGuard `v1.0.0` exposes no REST lookup by `referenceId` or account `code`.
-- **Observed error responses (`v1.0.0`):** Unauthenticated or invalid JWTs return `401` (including `POST /api/v1/dev/token` when disabled in `cloud` profile); missing JWT roles return `403`; `amountPaise <= 0` returns `400`; unbalanced journals, `DEBIT` on `LIABILITY`, and same-identity reversal approval all return `422`.
-- **Container runtime note (`v1.0.0`):** LedgerGuard `v1.0.0`'s default image `JAVA_OPTS` sets `-XX:MaxMetaspaceSize=96m`, which fails on startup with `OutOfMemoryError: Metaspace`. Override `JAVA_OPTS` (for example `-XX:MaxMetaspaceSize=256m`) in Compose/runtime configuration.
+- **Persistence:** `services/payments` must persist the returned `journalEntryId` on every capture and refund, and account `id` on account creation, because LedgerGuard `v1.0.1` exposes no REST lookup by `referenceId` or account `code`.
+- **Observed error responses (`v1.0.1`):** Unauthenticated or invalid JWTs return `401` (including `POST /api/v1/dev/token` when disabled in `cloud` profile); missing JWT roles return `403`; `amountPaise <= 0` returns `400`; unbalanced journals, `DEBIT` on `LIABILITY`, and same-identity reversal approval all return `422`.
+- **Container runtime note (`v1.0.1`):** `v1.0.1` fixed the `v1.0.0` `OutOfMemoryError: Metaspace` startup failure by raising the image's default `JAVA_OPTS` to `-XX:MaxMetaspaceSize=192m` (measured), so no `JAVA_OPTS` override is required.
