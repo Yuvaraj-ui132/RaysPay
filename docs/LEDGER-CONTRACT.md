@@ -14,3 +14,5 @@ Pinned image: `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.0` (derived from LedgerGua
 
 - **Service JWTs:** Signed with HS256 using the shared secret (`sub`, `roles`, `iss`, `iat`, `exp`).
 - **Persistence:** `services/payments` must persist the returned `journalEntryId` on every capture and refund, and account `id` on account creation, because LedgerGuard `v1.0.0` exposes no REST lookup by `referenceId` or account `code`.
+- **Observed error responses (`v1.0.0`):** Unauthenticated or invalid JWTs return `401` (including `POST /api/v1/dev/token` when disabled in `cloud` profile); missing JWT roles return `403`; `amountPaise <= 0` returns `400`; unbalanced journals, `DEBIT` on `LIABILITY`, and same-identity reversal approval all return `422`.
+- **Container runtime note (`v1.0.0`):** LedgerGuard `v1.0.0`'s default image `JAVA_OPTS` sets `-XX:MaxMetaspaceSize=96m`, which fails on startup with `OutOfMemoryError: Metaspace`. Override `JAVA_OPTS` (for example `-XX:MaxMetaspaceSize=256m`) in Compose/runtime configuration.

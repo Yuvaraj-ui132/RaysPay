@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+ENV_FILE="${ROOT_DIR}/.env"
+
+gen_hex_32() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32
+  elif command -v node >/dev/null 2>&1; then
+    node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))"
+  else
+    od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
+  fi
+}
+
+gen_hex_24() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 24
+  elif command -v node >/dev/null 2>&1; then
+    node -e "process.stdout.write(require('node:crypto').randomBytes(24).toString('hex'))"
+  else
+    od -An -tx1 -N24 /dev/urandom | tr -d ' \n'
+  fi
+}
+
+jwt_secret="$(gen_hex_32)"
+audit_secret="$(gen_hex_32)"
+while [ "${audit_secret}" = "${jwt_secret}" ]; do
+  audit_secret="$(gen_hex_32)"
+done
+db_password="$(gen_hex_24)"
+
+umask 077
+cat > "${ENV_FILE}" <<EOF
+RAYSPAY_MODE=test
+NODE_ENV=development
+
+LEDGER_PORT=8081
+LEDGER_BASE_URL=http://127.0.0.1:8081
+POSTGRES_DB=rayspay_ledger_test
+POSTGRES_USER=rayspay_ledger
+POSTGRES_PASSWORD=${db_password}
+
+JWT_SECRET=${jwt_secret}
+AUDIT_HMAC_SECRET=${audit_secret}
+LEDGERGUARD_SECURITY_JWT_ISSUER=ledgerguard
+EOF
+
+chmod 600 "${ENV_FILE}"
+echo "Generated ${ENV_FILE} with fresh random development secrets."

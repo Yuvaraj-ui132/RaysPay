@@ -1,0 +1,52 @@
+name: rayspay
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - rayspay_ledger_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  ledger:
+    image: ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.0
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${LEDGER_PORT:-8081}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: cloud
+      PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET}
+      LEDGERGUARD_SECURITY_JWT_ISSUER: ${LEDGERGUARD_SECURITY_JWT_ISSUER:-ledgerguard}
+      LEDGERGUARD_DEV_AUTH_ENABLED: "false"
+      KAFKA_ENABLED: "false"
+      LEDGERGUARD_OUTBOX_KAFKA_ENABLED: "false"
+      LEDGERGUARD_TRIAGE_AI_ENABLED: "false"
+      SPRING_AI_CHAT_MODEL: none
+      OPENAI_API_KEY: disabled
+      JAVA_OPTS: "-XX:+UseContainerSupport -Xmx512m -Xms128m -XX:MaxMetaspaceSize=256m -Djava.security.egd=file:/dev/./urandom"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  rayspay_ledger_pgdata:
