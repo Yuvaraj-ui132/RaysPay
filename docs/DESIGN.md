@@ -18,8 +18,9 @@ Non-goals for v1
 
 | Component | Tech | Responsibility |
 |---|---|---|
-| Ledger and Payments service (`services/ledger`) | Java 21, Spring Boot, PostgreSQL, Flyway | Public `/v1` API, payment state machine, double-entry ledger, idempotency, transactional outbox. Source of truth for money. |
-| Event gateway (`services/gateway`) | Node 20, Express 5, MongoDB, Redis, BullMQ | Receives events from the ledger outbox, signs them, and delivers them to merchant webhook URLs with retries. Built on hookmend. |
+| Ledger service (`services/ledger`) | LedgerGuard v1.0.0 (`ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.0`), Java 21, Spring Boot, PostgreSQL | Unchanged double-entry ledger core. Source of truth for accounts, balanced journals, and reversals via REST API. |
+| Payments service (`services/payments`) | Java 21, Spring Boot, PostgreSQL, Flyway | Public `/v1` API, merchant API keys, payment state machine, idempotency, and its own transactional outbox. Calls LedgerGuard's REST API and stores `journalEntryId` for every capture and refund. |
+| Event gateway (`services/gateway`) | Node 20, Express 5, MongoDB, Redis, BullMQ | Receives events from the payments service outbox, signs them, and delivers them to merchant webhook URLs with retries. Built on hookmend. |
 | Simulator (`services/simulator`) | Node 20 | Plays the customer and the bank: runs scenarios and answers authorization requests. |
 | Dashboard (`dashboard`) | React, Vite, Server-Sent Events | Live view of payments, ledger entries and webhook deliveries. |
 
@@ -48,10 +49,10 @@ Allowed transitions:
 
 Ledger effects
 - authorized: no money moves (a hold record only).
-- captured: debit customer funds clearing, credit merchant payable; then debit merchant payable and credit platform fees for the fee.
-- refunded: exact reversal of the capture entries.
+- captured: one 3-leg `PAYMENT` journal posted via LedgerGuard (`POST /api/v1/journals`): `DEBIT` customer clearing (`ASSET`) for the gross amount, `CREDIT` merchant payable (`LIABILITY`) for the net amount, and `CREDIT` platform fees (`REVENUE`) for the fee (LedgerGuard allows `DEBIT` only on `ASSET` and `CREDIT` only on `LIABILITY` or `REVENUE` for `PAYMENT` journals). The payments service stores the returned `journalEntryId` for every capture because LedgerGuard has no lookup by payment reference.
+- refunded: exact reversal of the capture journal via LedgerGuard's two-step reversal flow (request, then approval by a different identity than both the requester and the original journal's creator; amounts above `500000` paise require `SENIOR_CHECKER`). The payments service uses two separate service identities—one for posting and requesting, and one automatic sandbox approver—and stores the returned reversal `journalEntryId`. This automatic approval is a sandbox simplification, not real four-eyes control.
 
-## 5. API (v1, ledger service)
+## 5. API (v1, payments service)
 
 All requests use HTTPS in production and a merchant API key.
 
@@ -74,10 +75,11 @@ Errors use one JSON shape: `code`, `message`, `requestId`. No stack traces or in
 ## 6. Event flow
 
 1. A state change and its event row are written in one database transaction (transactional outbox).
-2. A relay inside the ledger service posts outbox events to the gateway. Delivery is at-least-once; every event has a stable `eventId`.
+2. A relay inside the payments service posts outbox events to the gateway. Delivery is at-least-once; every event has a stable `eventId`.
 3. The gateway verifies the internal signature, deduplicates by `eventId`, signs the payload with the merchant's webhook secret (hookmend's existing signature over timestamp, event id and raw body), and delivers it with retries and backoff.
 4. Merchants must treat webhooks as at-least-once and dedupe by `eventId`. This is documented.
-5. Simulator callbacks into the ledger are signed with an HMAC secret and deduplicated by event id.
+5. Simulator callbacks into the payments service are signed with an HMAC secret and deduplicated by event id.
+6. LedgerGuard's own outbox stays off (in-memory transport, no Kafka); the payments service's outbox feeds the gateway.
 
 ## 7. Simulator
 
@@ -95,6 +97,7 @@ Errors use one JSON shape: `code`, `message`, `requestId`. No stack traces or in
 - Logs: structured, with a request id, never including keys, secrets or full payloads.
 - Least privilege: the service database user cannot drop tables; ledger tables have no update or delete grants for the app role.
 - Dependencies pinned and scanned by Dependabot, CodeQL and secret scanning.
+- Service auth to LedgerGuard: LedgerGuard has no production token endpoint, so the payments service signs short-lived HS256 JWTs with the shared secret, asking only for the roles needed for each call (using separate identities for posting/requesting vs sandbox reversal approval). The secret comes only from environment variables, is never committed or logged, and the ledger must not be reachable from outside the Docker network. A real deployment would use an identity provider.
 
 ## 9. Testing proof
 
@@ -106,7 +109,7 @@ Errors use one JSON shape: `code`, `message`, `requestId`. No stack traces or in
 
 ## 10. Build order
 
-1. Ledger core: schema, double-entry posting, invariants, tests.
+1. Run LedgerGuard v1.0.0 in Docker Compose and verify the contract with a smoke test (see [docs/LEDGER-CONTRACT.md](./LEDGER-CONTRACT.md)).
 2. Payments API and state machine with idempotency and the outbox.
 3. Gateway integration: outbox relay to hookmend-based gateway, signed delivery to merchants.
 4. Simulator with scenarios and seeds.

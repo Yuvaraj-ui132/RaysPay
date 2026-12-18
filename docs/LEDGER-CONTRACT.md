@@ -1,0 +1,16 @@
+# Rayspay–LedgerGuard REST Contract (`v1.0.0`)
+
+Pinned image: `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.0` (derived from LedgerGuard `docs/INTEGRATION.md` at tag `v1.0.0`, commit `139376d`).
+
+| Call | Method & Path | Required Headers | Required JWT Role(s) | Key Request & Response Fields |
+| --- | --- | --- | --- | --- |
+| **Create account** | `POST /api/v1/accounts` | `Authorization: Bearer <token>`, `Content-Type: application/json` | `OPS_MAKER`, `OPS_CHECKER`, or `ADMIN` (`allowOverdraft=true` requires `ADMIN`) | **Req:** `code`, `name`, `accountType` (`ASSET`, `EXPENSE`, `LIABILITY`, `EQUITY`, `REVENUE`, `CLEARING`), optional `currency` (default `"INR"`), optional `allowOverdraft` (default `false`)<br>**Res (`201`):** `id`, `code`, `name`, `accountType`, `currency`, `balancePaise`, `allowOverdraft`, `createdAt` |
+| **Capture (3-leg `PAYMENT` journal)** | `POST /api/v1/journals` | `Authorization: Bearer <token>`, `Content-Type: application/json`, `Idempotency-Key` (non-blank, max 128) | `INGESTION` or `ADMIN` | **Req:** `referenceId`, `description`, `entryType` (`"PAYMENT"`), optional `currency`, `postings` (2–100 items: `accountId`, `direction` [`DEBIT` on `ASSET`; `CREDIT` on `LIABILITY`/`REVENUE`], `amountPaise` > 0, optional `currency`; `SUM(DEBIT) == SUM(CREDIT)`)<br>**Res (`201`):** `journalEntryId`, `referenceId`, `entryType`, `createdAt`, `postings` (`[{ postingId, accountId, direction, amountPaise }]`) |
+| **Reversal request (refund step 1)** | `POST /api/v1/journals/{journalId}/reversal-requests` | `Authorization: Bearer <token>`, `Content-Type: application/json` | `OPS_MAKER`, `OPS_CHECKER`, `SENIOR_CHECKER`, or `ADMIN` | **Path:** `journalId`<br>**Req:** `reason` (non-blank, max 500)<br>**Res (`201`):** `id` (`requestId`), `journalEntryId`, `journalReferenceId`, `journalEntryType`, `currency`, `reason`, `status` (`"PENDING"`), `requestedBy`, `requestedAt`, `approvedBy`, `approvedAt`, `reversalJournalId` |
+| **Reversal approve (refund step 2)** | `POST /api/v1/reversal-requests/{requestId}/approve` | `Authorization: Bearer <token>`, optional `Idempotency-Key` (max 128; defaults to `"rev-req-" + requestId`) | `OPS_CHECKER`, `SENIOR_CHECKER`, or `ADMIN` (`SENIOR_CHECKER` or `ADMIN` required if gross debit > `500000` paise; approver `sub` must differ from `requestedBy` and original `createdBy`) | **Path:** `requestId`<br>**Req:** none<br>**Res (`201`):** `journalEntryId`, `referenceId` (`REV-...`), `description`, `entryType` (`"REVERSAL"`), `reversedJournalId`, `reversalReason`, `createdAt`, `postings` (`[{ postingId, accountId, direction, amountPaise }]`) |
+| **Read account** | `GET /api/v1/accounts/{id}` | `Authorization: Bearer <token>` | `OPS_MAKER`, `OPS_CHECKER`, `SENIOR_CHECKER`, `AUDITOR`, `ADMIN`, or `INGESTION` | **Path:** `id` (`UUID`)<br>**Res (`200`):** `id`, `code`, `name`, `accountType`, `currency`, `balancePaise`, `allowOverdraft`, `createdAt` |
+
+## Contract Notes
+
+- **Service JWTs:** Signed with HS256 using the shared secret (`sub`, `roles`, `iss`, `iat`, `exp`).
+- **Persistence:** `services/payments` must persist the returned `journalEntryId` on every capture and refund, and account `id` on account creation, because LedgerGuard `v1.0.0` exposes no REST lookup by `referenceId` or account `code`.
