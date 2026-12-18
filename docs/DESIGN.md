@@ -18,7 +18,7 @@ Non-goals for v1
 
 | Component | Tech | Responsibility |
 |---|---|---|
-| Ledger service (`services/ledger`) | LedgerGuard v1.0.0 (`ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.0`), Java 21, Spring Boot, PostgreSQL | Unchanged double-entry ledger core. Source of truth for accounts, balanced journals, and reversals via REST API. |
+| Ledger service (`services/ledger`) | LedgerGuard v1.0.1 (`ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1`), Java 21, Spring Boot, PostgreSQL | Unchanged double-entry ledger core. Source of truth for accounts, balanced journals, and reversals via REST API. |
 | Payments service (`services/payments`) | Java 21, Spring Boot, PostgreSQL, Flyway | Public `/v1` API, merchant API keys, payment state machine, idempotency, and its own transactional outbox. Calls LedgerGuard's REST API and stores `journalEntryId` for every capture and refund. |
 | Event gateway (`services/gateway`) | Node 20, Express 5, MongoDB, Redis, BullMQ | Receives events from the payments service outbox, signs them, and delivers them to merchant webhook URLs with retries. Built on hookmend. |
 | Simulator (`services/simulator`) | Node 20 | Plays the customer and the bank: runs scenarios and answers authorization requests. |
@@ -109,7 +109,7 @@ Errors use one JSON shape: `code`, `message`, `requestId`. No stack traces or in
 
 ## 10. Build order
 
-1. Run LedgerGuard v1.0.0 in Docker Compose and verify the contract with a smoke test (see [docs/LEDGER-CONTRACT.md](./LEDGER-CONTRACT.md)).
+1. Run LedgerGuard v1.0.1 in Docker Compose and verify the contract with a smoke test (see [docs/LEDGER-CONTRACT.md](./LEDGER-CONTRACT.md)).
 2. Payments API and state machine with idempotency and the outbox.
 3. Gateway integration: outbox relay to hookmend-based gateway, signed delivery to merchants.
 4. Simulator with scenarios and seeds.

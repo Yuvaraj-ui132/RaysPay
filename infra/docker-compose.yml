@@ -18,7 +18,7 @@ services:
       start_period: 5s
 
   ledger:
-    image: ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.0
+    image: ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1
     restart: unless-stopped
     depends_on:
       postgres:
@@ -40,7 +40,6 @@ services:
       LEDGERGUARD_TRIAGE_AI_ENABLED: "false"
       SPRING_AI_CHAT_MODEL: none
       OPENAI_API_KEY: disabled
-      JAVA_OPTS: "-XX:+UseContainerSupport -Xmx512m -Xms128m -XX:MaxMetaspaceSize=256m -Djava.security.egd=file:/dev/./urandom"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health || exit 1"]
       interval: 10s

@@ -386,7 +386,7 @@ async function main() {
 
   // g) Report any contract differences observed
   if (contractDiffs.length === 0) {
-    console.log('[g] Contract check: 0 differences between observed LedgerGuard v1.0.0 behaviour and docs/LEDGER-CONTRACT.md');
+    console.log('[g] Contract check: 0 differences between observed LedgerGuard v1.0.1 behaviour and docs/LEDGER-CONTRACT.md');
   } else {
     console.log(`[g] Contract differences observed (${contractDiffs.length}):`);
     for (const diff of contractDiffs) {
