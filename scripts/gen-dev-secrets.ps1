@@ -21,6 +21,8 @@ while ($auditSecret -eq $jwtSecret) {
     $auditSecret = New-RandomHex 32
 }
 $dbPassword = New-RandomHex 24
+$paymentsDbPassword = New-RandomHex 24
+$paymentsAdminToken = New-RandomHex 32
 
 $content = @"
 RAYSPAY_MODE=test
@@ -35,6 +37,12 @@ POSTGRES_PASSWORD=$dbPassword
 JWT_SECRET=$jwtSecret
 AUDIT_HMAC_SECRET=$auditSecret
 LEDGERGUARD_SECURITY_JWT_ISSUER=ledgerguard
+
+PAYMENTS_PORT=8080
+PAYMENTS_DB=rayspay_payments_test
+PAYMENTS_DB_USER=rayspay_payments
+PAYMENTS_DB_PASSWORD=$paymentsDbPassword
+PAYMENTS_ADMIN_TOKEN=$paymentsAdminToken
 "@
 
 # Write LF-normalized UTF-8 without BOM so Docker Compose parses cleanly
