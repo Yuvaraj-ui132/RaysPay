@@ -21,7 +21,7 @@ Rayspay combines double-entry ledger accounting and reliable webhook infrastruct
 
 ## Try It
 
-**Prerequisites:** Docker Desktop running and Node.js 20+.
+**Prerequisites:** Docker Desktop running (allow **~1.5 GB+ extra RAM** for MongoDB, Redis, `hookmend`, and the demo receiver) and Node.js 20+.
 
 1. **Generate local dev secrets** (creates a git-ignored `.env`):
    - **bash (Linux/macOS):**

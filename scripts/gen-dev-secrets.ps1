@@ -31,6 +31,9 @@ $simulatorSharedSecret = New-RandomHex 32
 while ($simulatorSharedSecret -eq $jwtSecret -or $simulatorSharedSecret -eq $auditSecret -or $simulatorSharedSecret -eq $paymentsProcessorSecret) {
     $simulatorSharedSecret = New-RandomHex 32
 }
+$hookmendAdminToken = New-RandomHex 32
+$outgoingSigningSecret = New-RandomHex 32
+$rayspayIngestSecret = New-RandomHex 32
 
 $content = @"
 RAYSPAY_MODE=test
@@ -56,6 +59,11 @@ LEDGER_JWT_ISSUER=ledgerguard
 
 SIMULATOR_SHARED_SECRET=$simulatorSharedSecret
 SIMULATOR_SEED=rayspay-default-seed
+
+HOOKMEND_ADMIN_TOKEN=$hookmendAdminToken
+OUTGOING_SIGNING_SECRET=$outgoingSigningSecret
+RAYSPAY_INGEST_SECRET=$rayspayIngestSecret
+MERCHANT_RECEIVER_PORT=4001
 "@
 
 # Write LF-normalized UTF-8 without BOM so Docker Compose parses cleanly

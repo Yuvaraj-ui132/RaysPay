@@ -95,6 +95,7 @@ public class ProcessorEventService {
             if (!succeeded && input.reason() != null && !input.reason().isBlank()) {
                 outboxPayload.put("reason", input.reason());
             }
+            outboxPayload.put("occurredAt", now);
             outboxPayload.put("createdAt", now);
             String outboxJson = objectMapper.writeValueAsString(outboxPayload);
 

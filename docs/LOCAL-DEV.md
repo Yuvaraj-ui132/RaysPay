@@ -4,8 +4,10 @@
 
 ## Prerequisites
 
-- **Docker** and **Docker Compose v2**
+- **Docker** and **Docker Compose v2** (allocate roughly **1.5 GB+ extra RAM** for the full stack including MongoDB 7 `rs0`, Redis 7, `hookmend v1.0.0`, and `merchant-receiver`)
 - **Node.js 20+**
+
+> **WARNING — LOCAL DEMO STACK ONLY.** `infra/docker-compose.yml` sets `ALLOW_PRIVATE_DOWNSTREAM=true` on `hookmend` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` on `payments` so the demo can deliver webhooks to `http://merchant-receiver:4001`. **Never enable either flag on a public deployment.**
 
 ## 1. Generate local `.env` secrets
 

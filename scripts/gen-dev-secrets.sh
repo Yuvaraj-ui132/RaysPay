@@ -41,6 +41,9 @@ simulator_shared_secret="$(gen_hex_32)"
 while [ "${simulator_shared_secret}" = "${jwt_secret}" ] || [ "${simulator_shared_secret}" = "${audit_secret}" ] || [ "${simulator_shared_secret}" = "${payments_processor_secret}" ]; do
   simulator_shared_secret="$(gen_hex_32)"
 done
+hookmend_admin_token="$(gen_hex_32)"
+outgoing_signing_secret="$(gen_hex_32)"
+rayspay_ingest_secret="$(gen_hex_32)"
 
 umask 077
 cat > "${ENV_FILE}" <<EOF
@@ -67,6 +70,11 @@ LEDGER_JWT_ISSUER=ledgerguard
 
 SIMULATOR_SHARED_SECRET=${simulator_shared_secret}
 SIMULATOR_SEED=rayspay-default-seed
+
+HOOKMEND_ADMIN_TOKEN=${hookmend_admin_token}
+OUTGOING_SIGNING_SECRET=${outgoing_signing_secret}
+RAYSPAY_INGEST_SECRET=${rayspay_ingest_secret}
+MERCHANT_RECEIVER_PORT=4001
 EOF
 
 chmod 600 "${ENV_FILE}"

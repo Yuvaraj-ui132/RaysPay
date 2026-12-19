@@ -18,6 +18,7 @@ function loadEnv(filePath) {
 const env = loadEnv(resolve(".env"));
 const PAYMENTS_URL = `http://127.0.0.1:${env.PAYMENTS_PORT || 8080}`;
 const LEDGER_URL = `http://127.0.0.1:${env.LEDGER_PORT || 8081}`;
+const RECEIVER_URL = `http://127.0.0.1:${env.MERCHANT_RECEIVER_PORT || 4001}`;
 const ADMIN_TOKEN = env.PAYMENTS_ADMIN_TOKEN;
 const LEDGER_JWT_SECRET = env.JWT_SECRET;
 const LEDGER_JWT_ISSUER = env.LEDGERGUARD_SECURITY_JWT_ISSUER || "ledgerguard";
@@ -173,6 +174,20 @@ function readRandomPicksInSimulator(seed, ids) {
 async function main() {
   const { merchantId, apiKey } = await createMerchant();
 
+  // Register merchant-receiver webhook endpoint for webhook delivery checks
+  const epRes = await httpJson(`${PAYMENTS_URL}/v1/webhook-endpoints`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+      "Idempotency-Key": `e2e-wh-${randomUUID()}`
+    },
+    body: JSON.stringify({ url: "http://merchant-receiver:4001/webhooks" })
+  });
+  assert.equal(epRes.status, 201, `register webhook endpoint expected 201 got ${epRes.status}`);
+  assert.equal(epRes.json.hookmendSlug, `m-${merchantId}`);
+  console.log("PASS: registered webhook endpoint via hookmend");
+
   // 1. success -> authorized -> capture -> check 3 balances -> refund -> check 0/0/0
   const clearingBefore = (await findLedgerAccountByCode("RAYSPAY-CLEARING")).balancePaise;
   const feesBefore = (await findLedgerAccountByCode("RAYSPAY-FEES")).balancePaise;
@@ -285,6 +300,72 @@ async function main() {
   }
   assert.ok(rndStatus === "authorized" || rndStatus === "failed", `unexpected random status: ${rndStatus}`);
   console.log(`PASS: random scenario deterministic across restarts; live payment -> ${rndStatus}`);
+
+  // 8. Verify receiver got all 4 lifecycle webhooks for pSuccess, once per eventId, all validly signed
+  async function waitForReceiverEvents(paymentId, expectedTypes, timeoutMs = 20_000) {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      try {
+        const res = await httpJson(`${RECEIVER_URL}/events`);
+        if (res.status === 200 && Array.isArray(res.json?.events)) {
+          const matching = res.json.events.filter((e) => e.payload?.paymentId === paymentId);
+          const types = new Set(matching.map((e) => e.eventType));
+          if (expectedTypes.every((t) => types.has(t))) {
+            return matching;
+          }
+        }
+      } catch {
+        // receiver may be restarting
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw new Error(`Timed out waiting for receiver events ${expectedTypes.join(",")} for ${paymentId}`);
+  }
+
+  const successEvents = await waitForReceiverEvents(pSuccess, [
+    "payment.created",
+    "payment.authorized",
+    "payment.captured",
+    "payment.refunded"
+  ]);
+  const eventIds = successEvents.map((e) => e.eventId);
+  assert.equal(new Set(eventIds).size, eventIds.length, "duplicate eventId received for pSuccess");
+  assert.ok(successEvents.every((e) => e.signatureVerified === true), "unsigned or invalid webhook received");
+  console.log("PASS: receiver got all 4 payment events once per eventId with valid signatures");
+
+  // 9. Receiver down -> hookmend retries -> arrives once receiver is back
+  execFileSync("docker", ["compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", "stop", "merchant-receiver"], {
+    stdio: "inherit"
+  });
+  const pRecvDown = await createPayment(apiKey, 2_500);
+  await new Promise((r) => setTimeout(r, 2_000));
+  execFileSync("docker", ["compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", "start", "merchant-receiver"], {
+    stdio: "inherit"
+  });
+  const retriedEvents = await waitForReceiverEvents(pRecvDown, ["payment.created"], 30_000);
+  assert.ok(retriedEvents.every((e) => e.signatureVerified === true));
+  console.log("PASS: receiver downtime retried by hookmend and delivered after recovery");
+
+  // 10. hookmend down -> outbox keeps row PENDING -> delivers once hookmend returns
+  execFileSync("docker", ["compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", "stop", "hookmend"], {
+    stdio: "inherit"
+  });
+  const pHmDown = await createPayment(apiKey, 3_500);
+  await new Promise((r) => setTimeout(r, 1_500));
+  const pendingStatus = psqlQuery(
+    `SELECT status FROM outbox_events WHERE aggregate_id = '${pHmDown}' AND event_type = 'payment.created'`
+  );
+  assert.equal(pendingStatus, "PENDING", `expected outbox PENDING while hookmend stopped, got ${pendingStatus}`);
+  execFileSync("docker", ["compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", "start", "hookmend"], {
+    stdio: "inherit"
+  });
+  const recoveredEvents = await waitForReceiverEvents(pHmDown, ["payment.created"], 45_000);
+  assert.ok(recoveredEvents.every((e) => e.signatureVerified === true));
+  const publishedStatus = psqlQuery(
+    `SELECT status FROM outbox_events WHERE aggregate_id = '${pHmDown}' AND event_type = 'payment.created'`
+  );
+  assert.equal(publishedStatus, "PUBLISHED", `expected outbox PUBLISHED after hookmend recovery, got ${publishedStatus}`);
+  console.log("PASS: hookmend downtime held outbox PENDING and delivered after recovery");
 }
 
 main().catch((err) => {
