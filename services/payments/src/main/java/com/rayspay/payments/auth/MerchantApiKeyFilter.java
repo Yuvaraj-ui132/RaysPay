@@ -16,7 +16,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * Authenticates {@code Authorization: Bearer rk_test_...} on {@code /v1/**} endpoints.
@@ -27,6 +26,7 @@ import java.util.UUID;
 public class MerchantApiKeyFilter extends OncePerRequestFilter {
 
     public static final String MERCHANT_ID_ATTR = "rayspay.merchantId";
+    public static final String API_KEY_PREFIX_ATTR = "rayspay.apiKeyPrefix";
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final MerchantAuthService merchantAuthService;
@@ -58,16 +58,17 @@ public class MerchantApiKeyFilter extends OncePerRequestFilter {
             presentedKey = authHeader.substring(BEARER_PREFIX.length()).trim();
         }
 
-        Optional<UUID> merchantId = presentedKey != null
-                ? merchantAuthService.authenticate(presentedKey)
+        Optional<MerchantAuthService.AuthenticatedMerchant> authenticated = presentedKey != null
+                ? merchantAuthService.authenticateWithPrefix(presentedKey)
                 : Optional.empty();
 
-        if (merchantId.isEmpty()) {
+        if (authenticated.isEmpty()) {
             writeUnauthorized(request, response);
             return;
         }
 
-        request.setAttribute(MERCHANT_ID_ATTR, merchantId.get());
+        request.setAttribute(MERCHANT_ID_ATTR, authenticated.get().merchantId());
+        request.setAttribute(API_KEY_PREFIX_ATTR, authenticated.get().keyPrefix());
         filterChain.doFilter(request, response);
     }
 

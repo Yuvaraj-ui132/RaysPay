@@ -35,3 +35,15 @@ management:
 
 payments:
   admin-token: ${PAYMENTS_ADMIN_TOKEN:}
+  max-amount-paise: ${PAYMENTS_MAX_AMOUNT_PAISE:10000000}
+  max-body-bytes: ${PAYMENTS_MAX_BODY_BYTES:16384}
+  trust-proxy-hops: ${PAYMENTS_TRUST_PROXY_HOPS:0}
+  rate-limit:
+    ip-per-minute: ${PAYMENTS_RATE_LIMIT_IP_PER_MINUTE:300}
+    key-per-minute: ${PAYMENTS_RATE_LIMIT_KEY_PER_MINUTE:60}
+    max-buckets: ${PAYMENTS_RATE_LIMIT_MAX_BUCKETS:10000}
+  idempotency:
+    ttl-hours: 24
+    cleanup-enabled: ${PAYMENTS_IDEMPOTENCY_CLEANUP_ENABLED:true}
+    cleanup-batch-size: ${PAYMENTS_IDEMPOTENCY_CLEANUP_BATCH_SIZE:500}
+    cleanup-interval-ms: ${PAYMENTS_IDEMPOTENCY_CLEANUP_INTERVAL_MS:300000}
