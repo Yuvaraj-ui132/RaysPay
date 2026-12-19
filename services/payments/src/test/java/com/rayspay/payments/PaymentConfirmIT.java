@@ -113,6 +113,9 @@ class PaymentConfirmIT {
         registry.add("payments.ledger.bootstrap-on-startup", () -> false);
         registry.add("payments.simulator.base-url", () -> stubBaseUrl);
         registry.add("payments.simulator.shared-secret", () -> TEST_SIM_SECRET);
+        registry.add("payments.hookmend.admin-token", () -> "confirm-it-hookmend-admin-token-32-chars!!");
+        registry.add("payments.hookmend.ingest-secret", () -> "confirm-it-hookmend-ingest-secret-32-bytes!");
+        registry.add("payments.outbox-relay.enabled", () -> false);
         registry.add("payments.rate-limit.ip-per-minute", () -> 5000);
         registry.add("payments.rate-limit.key-per-minute", () -> 5000);
         registry.add("payments.idempotency.cleanup-enabled", () -> false);

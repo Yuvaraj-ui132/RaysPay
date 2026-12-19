@@ -80,11 +80,11 @@ Errors use one JSON shape: `code`, `message`, `requestId`. No stack traces or in
 ## 6. Event flow
 
 1. A state change and its event row are written in one database transaction (transactional outbox).
-2. A relay inside the payments service posts outbox events to the gateway. Delivery is at-least-once; every event has a stable `eventId`.
-3. The gateway verifies the internal signature, deduplicates by `eventId`, signs the payload with the merchant's webhook secret (hookmend's existing signature over timestamp, event id and raw body), and delivers it with retries and backoff.
-4. Merchants must treat webhooks as at-least-once and dedupe by `eventId`. This is documented.
+2. A relay inside the payments service (`OutboxRelay`) claims `PENDING` rows with `FOR UPDATE SKIP LOCKED` and posts them to `hookmend` `v1.0.0` (`POST /ingest/m-<merchantId>`, slug format chosen to fit hookmend's 41-char limit) signed with `x-gateway-timestamp` (epoch milliseconds), `x-gateway-delivery-id` (outbox row UUID, no dots), and `x-gateway-signature: sha256=<hex>`. Delivery is at-least-once; every event carries `eventId`, `paymentId`, and `occurredAt`.
+3. `hookmend` verifies the ingest signature, deduplicates by `eventId`, signs the payload with the global `OUTGOING_SIGNING_SECRET` (`HMAC-SHA256("<timestampMs>.<eventId>.<rawBody>")`), and delivers it to the merchant's registered `downstreamUrl` with retries and backoff (see [docs/WEBHOOKS.md](./WEBHOOKS.md)).
+4. Merchants must treat webhooks as at-least-once, expect out-of-order delivery during retries, and dedupe by `eventId`.
 5. Simulator callbacks into the payments service (`POST /internal/processor-events`) are signed with `HMAC-SHA256("<timestamp>.<eventId>.<rawBody>")` using `PAYMENTS_PROCESSOR_SECRET` (headers `X-Rayspay-Timestamp`, `X-Rayspay-Signature`, ±5 minute window, verified on raw bytes before parsing) and deduplicated by `eventId`. Events for payments no longer in `created` are recorded and answered `200 {"result":"ignored"}`.
-6. LedgerGuard's own outbox stays off (in-memory transport, no Kafka); the payments service's outbox feeds the gateway.
+6. LedgerGuard's own outbox stays off (in-memory transport, no Kafka); the payments service's outbox feeds `hookmend`.
 
 ## 7. Simulator
 

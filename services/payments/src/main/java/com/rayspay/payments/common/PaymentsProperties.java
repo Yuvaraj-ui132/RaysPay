@@ -10,6 +10,9 @@ public class PaymentsProperties {
     private int trustProxyHops = 0;
     private Ledger ledger = new Ledger();
     private Simulator simulator = new Simulator();
+    private Hookmend hookmend = new Hookmend();
+    private Webhooks webhooks = new Webhooks();
+    private OutboxRelayProps outboxRelay = new OutboxRelayProps();
     private RateLimit rateLimit = new RateLimit();
     private Idempotency idempotency = new Idempotency();
 
@@ -51,6 +54,30 @@ public class PaymentsProperties {
 
     public void setSimulator(Simulator simulator) {
         this.simulator = simulator;
+    }
+
+    public Hookmend getHookmend() {
+        return hookmend;
+    }
+
+    public void setHookmend(Hookmend hookmend) {
+        this.hookmend = hookmend;
+    }
+
+    public Webhooks getWebhooks() {
+        return webhooks;
+    }
+
+    public void setWebhooks(Webhooks webhooks) {
+        this.webhooks = webhooks;
+    }
+
+    public OutboxRelayProps getOutboxRelay() {
+        return outboxRelay;
+    }
+
+    public void setOutboxRelay(OutboxRelayProps outboxRelay) {
+        this.outboxRelay = outboxRelay;
     }
 
     public RateLimit getRateLimit() {
@@ -144,6 +171,114 @@ public class PaymentsProperties {
 
         public void setReadTimeoutMs(int readTimeoutMs) {
             this.readTimeoutMs = readTimeoutMs;
+        }
+    }
+
+    public static class Hookmend {
+        private String baseUrl = "http://127.0.0.1:3000";
+        private String sourceSecretEnvVar = "RAYSPAY_INGEST_SECRET";
+        private int connectTimeoutMs = 2000;
+        private int readTimeoutMs = 5000;
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getSourceSecretEnvVar() {
+            return sourceSecretEnvVar;
+        }
+
+        public void setSourceSecretEnvVar(String sourceSecretEnvVar) {
+            this.sourceSecretEnvVar = sourceSecretEnvVar;
+        }
+
+        public int getConnectTimeoutMs() {
+            return connectTimeoutMs;
+        }
+
+        public void setConnectTimeoutMs(int connectTimeoutMs) {
+            this.connectTimeoutMs = connectTimeoutMs;
+        }
+
+        public int getReadTimeoutMs() {
+            return readTimeoutMs;
+        }
+
+        public void setReadTimeoutMs(int readTimeoutMs) {
+            this.readTimeoutMs = readTimeoutMs;
+        }
+    }
+
+    public static class Webhooks {
+        private boolean allowInsecure = false;
+
+        public boolean isAllowInsecure() {
+            return allowInsecure;
+        }
+
+        public void setAllowInsecure(boolean allowInsecure) {
+            this.allowInsecure = allowInsecure;
+        }
+    }
+
+    public static class OutboxRelayProps {
+        private boolean enabled = true;
+        private long intervalMs = 500L;
+        private int batchSize = 25;
+        private int maxAttempts = 10;
+        private long backoffBaseMs = 500L;
+        private long backoffMaxMs = 30_000L;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public long getIntervalMs() {
+            return intervalMs;
+        }
+
+        public void setIntervalMs(long intervalMs) {
+            this.intervalMs = intervalMs;
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        public int getMaxAttempts() {
+            return maxAttempts;
+        }
+
+        public void setMaxAttempts(int maxAttempts) {
+            this.maxAttempts = maxAttempts;
+        }
+
+        public long getBackoffBaseMs() {
+            return backoffBaseMs;
+        }
+
+        public void setBackoffBaseMs(long backoffBaseMs) {
+            this.backoffBaseMs = backoffBaseMs;
+        }
+
+        public long getBackoffMaxMs() {
+            return backoffMaxMs;
+        }
+
+        public void setBackoffMaxMs(long backoffMaxMs) {
+            this.backoffMaxMs = backoffMaxMs;
         }
     }
 

@@ -145,8 +145,10 @@ async function main() {
 
   const paymentsPort = process.env.PAYMENTS_PORT || "8080";
   const ledgerPort = process.env.LEDGER_PORT || "8081";
+  const receiverPort = process.env.MERCHANT_RECEIVER_PORT || "4001";
   const paymentsUrl = `http://127.0.0.1:${paymentsPort}`;
   const ledgerUrl = `http://127.0.0.1:${ledgerPort}`;
+  const receiverUrl = `http://127.0.0.1:${receiverPort}`;
   const adminToken = process.env.PAYMENTS_ADMIN_TOKEN || "";
   const jwtSecret = process.env.JWT_SECRET || "";
   const jwtIssuer = process.env.LEDGERGUARD_SECURITY_JWT_ISSUER || "ledgerguard";
@@ -180,6 +182,21 @@ async function main() {
   const apiKey = merchantRes.json.apiKey;
   const displayPrefix = String(merchantRes.json.keyPrefix ?? "rk_test_").slice(0, 12);
   console.log(`1. Created test merchant ${merchantId} (key prefix: ${displayPrefix}...)`);
+
+  // 1b. Register the local demo merchant-receiver as this merchant's webhook endpoint
+  const epRes = await requestJson(`${paymentsUrl}/v1/webhook-endpoints`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+      "Idempotency-Key": `demo-wh-${randomUUID()}`
+    },
+    body: JSON.stringify({ url: "http://merchant-receiver:4001/webhooks" })
+  });
+  if (epRes.status !== 201) {
+    fail(`Could not register webhook endpoint (HTTP ${epRes.status}).`);
+  }
+  console.log(`   Registered demo webhook endpoint (hookmend source: ${epRes.json.hookmendSlug})`);
 
   // 2. Create a payment for Rs 100.00 (10000 paise)
   const amountPaise = 10_000;
@@ -290,6 +307,29 @@ async function main() {
   console.log(
     `8. Ledger after refund: clearing ${formatRs(afterRefund.clearing - clearingBefore)}, merchant ${formatRs(afterRefund.merchant)}, platform fees ${formatRs(afterRefund.fees - feesBefore)}`
   );
+
+  // 9. Poll the demo merchant-receiver for delivered webhooks
+  const expectedTypes = ["payment.created", "payment.authorized", "payment.captured", "payment.refunded"];
+  const whDeadline = Date.now() + 15_000;
+  let received = [];
+  while (Date.now() < whDeadline) {
+    const whRes = await requestJson(`${receiverUrl}/events`);
+    if (whRes.status === 200 && Array.isArray(whRes.json?.events)) {
+      received = whRes.json.events.filter((e) => e.payload?.paymentId === paymentId);
+      const seenTypes = new Set(received.map((e) => e.eventType));
+      if (expectedTypes.every((t) => seenTypes.has(t))) {
+        break;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const allVerified = received.length > 0 && received.every((e) => e.signatureVerified === true);
+  console.log(
+    `9. Webhooks delivered to merchant-receiver: ${received.map((e) => e.eventType).join(", ")} (signatures verified: ${allVerified ? "YES" : "NO"})`
+  );
+  if (!expectedTypes.every((t) => received.some((e) => e.eventType === t)) || !allVerified) {
+    fail("Not all expected signed webhooks arrived at merchant-receiver in time.");
+  }
   console.log("Demo complete!");
 }
 

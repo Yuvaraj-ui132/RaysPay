@@ -142,6 +142,14 @@ Receives HMAC-signed authorization outcomes from the simulator. Not reachable wi
 - **Body:** `{ "eventId": "<UUID>", "paymentId": "<UUID>", "type": "authorization_succeeded" | "authorization_failed", "reason": "<optional, max 200 chars>" }`. Unknown fields rejected with `400`; string fields checked by `RealCardDataGuard`.
 - **Deduplication & state handling:** Deduplicated by `eventId` in `processor_events` (replays return the stored response). Events for payments no longer in `created` are recorded and return `200 {"result":"ignored"}` without moving money or changing state. Unknown `paymentId` returns `404`.
 
+### Webhook Endpoints — `/v1/webhook-endpoints`
+
+Register, list, and deactivate the merchant's webhook destination (one active endpoint per merchant in `v1`). Backed by `hookmend` `v1.0.0` sources (`m-<merchantId>`). See [docs/WEBHOOKS.md](./WEBHOOKS.md) for event payloads and signature verification.
+
+- `POST /v1/webhook-endpoints` (`Authorization: Bearer rk_test_xxx`, `Idempotency-Key`, body `{"url":"https://..."}`): returns `201` with `{ id, url, active, hookmendSlug, createdAt, updatedAt }` (`503 WEBHOOK_GATEWAY_UNAVAILABLE` if hookmend is unreachable; nothing stored).
+- `GET /v1/webhook-endpoints`: returns `200 { "data": [ ... ] }`.
+- `DELETE /v1/webhook-endpoints/{id}`: soft-deactivates endpoint and hookmend source (`404` for missing or other merchant's endpoint).
+
 ### Get Payment — `GET /v1/payments/{id}`
 
 Returns a single payment belonging to the authenticated merchant. Missing IDs and another merchant's IDs return the exact same `404`.
@@ -209,9 +217,11 @@ Response (`200 OK`):
 | `422` | `REAL_CARD_DATA_REJECTED` | Request contains a standalone 13–19 digit Luhn-valid sequence (never echoed or logged). Best-effort test-mode safeguard, not a security control: skips canonical UUID `Idempotency-Key` values, ignores digit runs touching letters or digits, and does not detect card numbers split by other separators or hidden in longer digit strings |
 | `429` | `RATE_LIMIT_EXCEEDED` | Per-IP or per-API-key rate limit exceeded (`Retry-After` header set) |
 | `500` | `INTERNAL_ERROR` | Unexpected internal error (details omitted) |
+| `400` | `INVALID_WEBHOOK_URL` | Webhook URL failed validation (scheme, credentials, fragment, length > 2048, or malformed) |
 | `502` | `PAYMENT_LEDGER_REJECTED` | LedgerGuard rejected the request with a `4xx` response |
 | `503` | `PAYMENT_LEDGER_UNAVAILABLE` | LedgerGuard timed out, was unreachable, or returned `5xx` |
 | `503` | `PAYMENT_PROCESSOR_UNAVAILABLE` | Simulator timed out, was unreachable, or returned non-`200`/`202` |
+| `503` | `WEBHOOK_GATEWAY_UNAVAILABLE` | Hookmend was unreachable or returned an error |
 
 ---
 

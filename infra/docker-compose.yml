@@ -75,6 +75,90 @@ services:
       retries: 6
       start_period: 10s
 
+  mongo:
+    image: mongo:7.0.50
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - rayspay_hookmend_mongodata:/data/db
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --eval "
+          try {
+            const s = rs.status();
+            quit(s.ok === 1 && s.members.some(m => m.state === 1) ? 0 : 1);
+          } catch (e) {
+            rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] });
+            quit(1);
+          }"
+      interval: 5s
+      timeout: 10s
+      retries: 15
+      start_period: 5s
+
+  redis:
+    image: redis:7.4.12-alpine
+    restart: unless-stopped
+    volumes:
+      - rayspay_hookmend_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  hookmend:
+    image: ghcr.io/yuvaraj-ui132/hookmend:v1.0.0
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      MONGODB_URI: mongodb://mongo:27017/hookmend?replicaSet=rs0
+      REDIS_URL: redis://redis:6379
+      ADMIN_API_TOKEN: ${HOOKMEND_ADMIN_TOKEN}
+      OUTGOING_SIGNING_SECRET: ${OUTGOING_SIGNING_SECRET}
+      RAYSPAY_INGEST_SECRET: ${RAYSPAY_INGEST_SECRET}
+      # LOCAL DEMO STACK ONLY — NEVER enable ALLOW_PRIVATE_DOWNSTREAM on a public deployment.
+      # Allows delivery to in-network hosts like http://merchant-receiver:4001.
+      ALLOW_PRIVATE_DOWNSTREAM: "true"
+      MONGO_MAX_POOL_SIZE: 5
+      ENABLE_AI: "false"
+      ENABLE_SIMULATOR_API: "false"
+      PROCESS_EVENT_BACKOFF_BASE_MS: ${HOOKMEND_BACKOFF_BASE_MS:-1000}
+      PROCESS_EVENT_BACKOFF_MAX_MS: ${HOOKMEND_BACKOFF_MAX_MS:-30000}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
+  merchant-receiver:
+    build:
+      context: ../services/merchant-receiver
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MERCHANT_RECEIVER_PORT:-4001}:4001"
+    environment:
+      PORT: 4001
+      OUTGOING_SIGNING_SECRET: ${OUTGOING_SIGNING_SECRET}
+      RECEIVER_MAX_EVENTS: ${RECEIVER_MAX_EVENTS:-1000}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
   payments:
     build:
       context: ../services/payments
@@ -87,6 +171,8 @@ services:
         condition: service_healthy
       simulator:
         condition: service_healthy
+      hookmend:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${PAYMENTS_PORT:-8080}:8080"
     environment:
@@ -98,6 +184,15 @@ services:
       PAYMENTS_PROCESSOR_SECRET: ${PAYMENTS_PROCESSOR_SECRET}
       SIMULATOR_BASE_URL: http://simulator:8082
       SIMULATOR_SHARED_SECRET: ${SIMULATOR_SHARED_SECRET}
+      HOOKMEND_BASE_URL: http://hookmend:3000
+      HOOKMEND_ADMIN_TOKEN: ${HOOKMEND_ADMIN_TOKEN}
+      HOOKMEND_INGEST_SECRET: ${RAYSPAY_INGEST_SECRET}
+      HOOKMEND_SOURCE_SECRET_ENV_VAR: RAYSPAY_INGEST_SECRET
+      # LOCAL DEMO STACK ONLY — NEVER allow insecure http:// webhooks in production.
+      PAYMENTS_ALLOW_INSECURE_WEBHOOKS: "true"
+      OUTBOX_RELAY_INTERVAL_MS: ${OUTBOX_RELAY_INTERVAL_MS:-500}
+      OUTBOX_RELAY_BACKOFF_BASE_MS: ${OUTBOX_RELAY_BACKOFF_BASE_MS:-500}
+      OUTBOX_RELAY_BACKOFF_MAX_MS: ${OUTBOX_RELAY_BACKOFF_MAX_MS:-30000}
       LEDGER_BASE_URL: http://ledger:8080
       LEDGER_JWT_SECRET: ${JWT_SECRET}
       LEDGER_JWT_ISSUER: ${LEDGERGUARD_SECURITY_JWT_ISSUER:-ledgerguard}
@@ -110,3 +205,5 @@ services:
 
 volumes:
   rayspay_ledger_pgdata:
+  rayspay_hookmend_mongodata:
+  rayspay_hookmend_redisdata:
