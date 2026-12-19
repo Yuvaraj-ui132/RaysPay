@@ -292,7 +292,8 @@ class PaymentApiIT {
                 .andExpect(status().isCreated())
                 .andExpect(header().string(PaymentController.IDEMPOTENT_REPLAYED_HEADER, "true"))
                 .andReturn();
-        assertThat(replay.getResponse().getContentAsString()).isEqualTo(firstBody);
+        assertThat(objectMapper.readTree(replay.getResponse().getContentAsString()))
+                .isEqualTo(objectMapper.readTree(firstBody));
         assertThat(countForMerchant("payments", merchantA.id())).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM payment_events WHERE payment_id = ?", Integer.class, paymentId)).isEqualTo(1);
