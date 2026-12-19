@@ -1,5 +1,6 @@
 package com.rayspay.payments.processor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -29,6 +30,7 @@ public class ProcessorSecretValidator {
     private final byte[] secretBytes;
     private final Clock clock;
 
+    @Autowired
     public ProcessorSecretValidator(@Value("${payments.processor-secret:}") String secret) {
         this(secret, Clock.systemUTC());
     }
