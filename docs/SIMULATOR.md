@@ -7,7 +7,7 @@ Node 20 / Express 5 (ESM) service on the internal Docker Compose network (not pu
 ## Dependencies
 
 - **`express` (runtime):** HTTP server and routing, matching `services/gateway`'s Express 5 stack.
-- **`express-rate-limit` (runtime):** Bounded per-IP rate limiting on `POST /v1/authorize` (`SIMULATOR_RATE_LIMIT_PER_MINUTE`, default `600`).
+- **`express-rate-limit` (runtime):** Bounded per-IP rate limiting on `POST /v1/authorize` (`SIMULATOR_RATE_LIMIT_PER_MINUTE`, default `600`). Because `services/payments` is the single HTTP client calling the simulator, this limit applies to all authorization traffic collectively from that service; raise it if a test run needs higher burst throughput.
 - **`vitest` (dev):** Unit test runner with fake timers for scenario delay and retry verification.
 
 ## Endpoints
@@ -40,5 +40,7 @@ Node 20 / Express 5 (ESM) service on the internal Docker Compose network (not pu
 
 ## Known Limits
 
-- **In-memory pending callbacks:** Scheduled callbacks and the `paymentId` deduplication set are stored in memory. If the simulator restarts, pending callbacks are lost; a payments-side sweeper for stale `created` payments is planned later.
+- **In-memory pending callbacks:** Scheduled callbacks are stored in memory. If the simulator restarts, pending callbacks are lost; a payments-side sweeper for stale `created` payments is planned later.
+- **Bounded deduplication window (`SIMULATOR_MAX_TRACKED_PAYMENTS`, default `100000`):** Tracked `paymentId`s live in a bounded FIFO set that evicts the oldest entries first to cap memory. A payment evicted from the set may be accepted for authorization again, which is acceptable because `services/payments` only confirms payments currently in `created`.
+- **Single-client rate limit (`SIMULATOR_RATE_LIMIT_PER_MINUTE`, default `600`):** Because `services/payments` is the only client calling `/v1/authorize`, the per-IP limiter caps total aggregate authorization requests per minute from that instance.
 - **Best-effort card guard:** Like `services/payments`, the Luhn check is a test-mode safeguard, not a security control.

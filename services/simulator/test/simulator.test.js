@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import { BoundedPaymentSet } from "../src/bounded-set.js";
 import { loadConfig } from "../src/config.js";
 import { computeBackoffMs, deliverProcessorEvent, isRetryableStatus } from "../src/delivery.js";
 import { buildScenarioPlan, deriveEventId, pickRandomScenario } from "../src/scenarios.js";
@@ -361,5 +362,60 @@ describe("callback delivery retry, backoff, and permanent-failure rules", () => 
       expect(logs[0]).toContain(String(status));
       expect(logs[0]).not.toContain(PROC_SECRET);
     }
+  });
+});
+
+describe("BoundedPaymentSet eviction and cap guarantees", () => {
+  it("enforces capacity and evicts oldest entries first", () => {
+    const set = new BoundedPaymentSet(3);
+    expect(set.add("p1")).toBe(true);
+    expect(set.add("p2")).toBe(true);
+    expect(set.add("p3")).toBe(true);
+    expect(set.size).toBe(3);
+
+    // Re-adding an existing entry does not evict anything
+    expect(set.add("p1")).toBe(false);
+    expect(set.has("p1")).toBe(true);
+    expect(set.has("p2")).toBe(true);
+    expect(set.has("p3")).toBe(true);
+
+    // Adding a 4th evicts oldest (p1)
+    expect(set.add("p4")).toBe(true);
+    expect(set.size).toBe(3);
+    expect(set.has("p1")).toBe(false);
+    expect(set.has("p2")).toBe(true);
+    expect(set.has("p3")).toBe(true);
+    expect(set.has("p4")).toBe(true);
+
+    // Adding a 5th evicts p2
+    expect(set.add("p5")).toBe(true);
+    expect(set.size).toBe(3);
+    expect(set.has("p2")).toBe(false);
+    expect(set.has("p3")).toBe(true);
+    expect(set.has("p4")).toBe(true);
+    expect(set.has("p5")).toBe(true);
+  });
+
+  it("never grows beyond cap after 200,000 inserts", () => {
+    const cap = 100_000;
+    const set = new BoundedPaymentSet(cap);
+    for (let i = 0; i < 200_000; i++) {
+      set.add(`pay-${i}`);
+    }
+    expect(set.size).toBe(cap);
+    expect(set.has("pay-0")).toBe(false);
+    expect(set.has("pay-99999")).toBe(false);
+    expect(set.has("pay-100000")).toBe(true);
+    expect(set.has("pay-199999")).toBe(true);
+  });
+
+  it("rejects non-positive cap in config", () => {
+    expect(() =>
+      loadConfig({
+        SIMULATOR_SHARED_SECRET: SIM_SECRET,
+        PAYMENTS_PROCESSOR_SECRET: PROC_SECRET,
+        SIMULATOR_MAX_TRACKED_PAYMENTS: "0"
+      })
+    ).toThrow(/SIMULATOR_MAX_TRACKED_PAYMENTS/);
   });
 });

@@ -43,6 +43,11 @@ export function loadConfig(env = process.env) {
     throw new Error("At least one SIMULATOR_WEIGHT_* value must be > 0");
   }
 
+  const maxTrackedPayments = parsePositiveInt(env, "SIMULATOR_MAX_TRACKED_PAYMENTS", 100_000);
+  if (maxTrackedPayments < 1) {
+    throw new Error("SIMULATOR_MAX_TRACKED_PAYMENTS must be >= 1");
+  }
+
   return {
     port: parsePositiveInt(env, "PORT", 8082),
     simulatorSharedSecret,
@@ -60,6 +65,7 @@ export function loadConfig(env = process.env) {
     weights,
     maxBodyBytes: 16 * 1024,
     maxClockSkewSeconds: 300,
+    maxTrackedPayments,
     rateLimitPerMinute: parsePositiveInt(env, "SIMULATOR_RATE_LIMIT_PER_MINUTE", 600),
     maxDeliveryAttempts: parsePositiveInt(env, "SIMULATOR_MAX_DELIVERY_ATTEMPTS", 6),
     baseBackoffMs: parsePositiveInt(env, "SIMULATOR_BASE_BACKOFF_MS", 200),
