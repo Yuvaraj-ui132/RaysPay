@@ -1,5 +1,6 @@
 import express from "express";
 import { rateLimit } from "express-rate-limit";
+import { BoundedPaymentSet } from "./bounded-set.js";
 import { deliverProcessorEvent } from "./delivery.js";
 import { ALLOWED_SCENARIOS, buildScenarioPlan, resolveScenario } from "./scenarios.js";
 import { CANONICAL_UUID, containsCardData, isTimestampFresh, verifyHmacSignature } from "./security.js";
@@ -69,7 +70,7 @@ export function createApp(config, deps = {}) {
   const nowFn = deps.now ?? Date.now;
   const log = deps.log ?? console;
   const deliver = deps.deliver ?? ((payload) => deliverProcessorEvent(payload, config, deps));
-  const requestedPayments = new Set();
+  const requestedPayments = new BoundedPaymentSet(config.maxTrackedPayments ?? 100_000);
   const pendingTimers = new Set();
 
   app.get("/health", (_req, res) => {
