@@ -8,6 +8,7 @@ public class PaymentsProperties {
     private long maxAmountPaise = 10_000_000L;
     private int maxBodyBytes = 16_384;
     private int trustProxyHops = 0;
+    private Ledger ledger = new Ledger();
     private RateLimit rateLimit = new RateLimit();
     private Idempotency idempotency = new Idempotency();
 
@@ -35,6 +36,14 @@ public class PaymentsProperties {
         this.trustProxyHops = trustProxyHops;
     }
 
+    public Ledger getLedger() {
+        return ledger;
+    }
+
+    public void setLedger(Ledger ledger) {
+        this.ledger = ledger;
+    }
+
     public RateLimit getRateLimit() {
         return rateLimit;
     }
@@ -49,6 +58,54 @@ public class PaymentsProperties {
 
     public void setIdempotency(Idempotency idempotency) {
         this.idempotency = idempotency;
+    }
+
+    public static class Ledger {
+        private String baseUrl = "http://127.0.0.1:8081";
+        private String jwtIssuer = "ledgerguard";
+        private int connectTimeoutMs = 2000;
+        private int readTimeoutMs = 5000;
+        private boolean bootstrapOnStartup = true;
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getJwtIssuer() {
+            return jwtIssuer;
+        }
+
+        public void setJwtIssuer(String jwtIssuer) {
+            this.jwtIssuer = jwtIssuer;
+        }
+
+        public int getConnectTimeoutMs() {
+            return connectTimeoutMs;
+        }
+
+        public void setConnectTimeoutMs(int connectTimeoutMs) {
+            this.connectTimeoutMs = connectTimeoutMs;
+        }
+
+        public int getReadTimeoutMs() {
+            return readTimeoutMs;
+        }
+
+        public void setReadTimeoutMs(int readTimeoutMs) {
+            this.readTimeoutMs = readTimeoutMs;
+        }
+
+        public boolean isBootstrapOnStartup() {
+            return bootstrapOnStartup;
+        }
+
+        public void setBootstrapOnStartup(boolean bootstrapOnStartup) {
+            this.bootstrapOnStartup = bootstrapOnStartup;
+        }
     }
 
     public static class RateLimit {

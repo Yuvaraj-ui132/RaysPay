@@ -1,9 +1,13 @@
 package com.rayspay.payments.api;
 
-import com.rayspay.payments.auth.ApiKeyGenerator;
 import com.rayspay.payments.common.ApiException;
-import com.rayspay.payments.common.PaymentsProperties;
+import com.rayspay.payments.domain.PaymentEntity;
+import com.rayspay.payments.domain.PaymentRepository;
+import com.rayspay.payments.domain.PaymentStateMachine;
 import com.rayspay.payments.domain.PaymentStatus;
+import com.rayspay.payments.ledger.FeeCalculator;
+import com.rayspay.payments.ledger.LedgerAccountManager;
+import com.rayspay.payments.ledger.LedgerClient;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -11,8 +15,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -26,7 +28,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Handles idempotent payment creation (with transactional audit & outbox writes),
+ * Handles idempotent payment creation, capture, refund (with LedgerGuard v1.0.1 postings),
  * tenant-isolated reads, and keyset-paginated listing.
  */
 @Service
@@ -38,16 +40,28 @@ public class PaymentApiService {
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
-    private final long idempotencyTtlHours;
+    private final IdempotencyHelper idempotencyHelper;
+    private final PaymentRepository paymentRepository;
+    private final PaymentStateMachine paymentStateMachine;
+    private final LedgerAccountManager ledgerAccountManager;
+    private final LedgerClient ledgerClient;
     private final Clock clock = Clock.systemUTC();
 
     public PaymentApiService(
             JdbcTemplate jdbcTemplate,
             ObjectMapper objectMapper,
-            PaymentsProperties properties) {
+            IdempotencyHelper idempotencyHelper,
+            PaymentRepository paymentRepository,
+            PaymentStateMachine paymentStateMachine,
+            LedgerAccountManager ledgerAccountManager,
+            LedgerClient ledgerClient) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
-        this.idempotencyTtlHours = properties.getIdempotency().getTtlHours();
+        this.idempotencyHelper = idempotencyHelper;
+        this.paymentRepository = paymentRepository;
+        this.paymentStateMachine = paymentStateMachine;
+        this.ledgerAccountManager = ledgerAccountManager;
+        this.ledgerClient = ledgerClient;
     }
 
     @Transactional
@@ -56,79 +70,12 @@ public class PaymentApiService {
             String idempotencyKey,
             CreatePaymentInput input) {
         Instant now = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
-        Instant expiresAt = now.plus(idempotencyTtlHours, ChronoUnit.HOURS);
-        String requestHash = computeCanonicalRequestHash(input);
-
-        UUID reservationId = UUID.randomUUID();
-        int inserted = jdbcTemplate.update(
-                """
-                INSERT INTO idempotency_keys (id, merchant_id, key, request_hash, created_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT (merchant_id, key) DO NOTHING
-                """,
-                reservationId,
-                merchantId,
-                idempotencyKey,
-                requestHash,
-                Timestamp.from(now),
-                Timestamp.from(expiresAt)
-        );
-
-        UUID activeKeyRowId = reservationId;
-        if (inserted == 0) {
-            IdempotencyRow existing = jdbcTemplate.queryForObject(
-                    """
-                    SELECT id, request_hash, response_status, response_body::text AS response_body_text, expires_at
-                    FROM idempotency_keys
-                    WHERE merchant_id = ? AND key = ?
-                    FOR UPDATE
-                    """,
-                    (rs, rowNum) -> new IdempotencyRow(
-                            rs.getObject("id", UUID.class),
-                            rs.getString("request_hash").trim(),
-                            (Integer) rs.getObject("response_status"),
-                            rs.getString("response_body_text"),
-                            rs.getTimestamp("expires_at").toInstant()
-                    ),
-                    merchantId,
-                    idempotencyKey
-            );
-
-            if (existing == null) {
-                throw new ApiException(HttpStatus.CONFLICT, "IDEMPOTENCY_IN_PROGRESS",
-                        "Request with this Idempotency-Key is in progress", 1);
-            }
-
-            if (!existing.expiresAt().isAfter(now)) {
-                // Expired key can be safely reused inside this transaction.
-                jdbcTemplate.update(
-                        """
-                        UPDATE idempotency_keys
-                        SET request_hash = ?, response_status = NULL, response_body = NULL,
-                            created_at = ?, expires_at = ?
-                        WHERE id = ?
-                        """,
-                        requestHash,
-                        Timestamp.from(now),
-                        Timestamp.from(expiresAt),
-                        existing.id()
-                );
-                activeKeyRowId = existing.id();
-            } else {
-                if (existing.responseStatus() == null) {
-                    throw new ApiException(HttpStatus.CONFLICT, "IDEMPOTENCY_IN_PROGRESS",
-                            "Request with this Idempotency-Key is in progress", 1);
-                }
-                boolean sameHash = MessageDigest.isEqual(
-                        requestHash.getBytes(StandardCharsets.UTF_8),
-                        existing.requestHash().getBytes(StandardCharsets.UTF_8)
-                );
-                if (!sameHash) {
-                    throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "IDEMPOTENCY_KEY_REUSED",
-                            "Idempotency-Key was already used with a different request payload");
-                }
-                return new CreatePaymentResult(existing.responseStatus(), existing.responseBody(), true);
-            }
+        String requestHash = idempotencyHelper.hashCanonical(canonicalCreateFields(input));
+        IdempotencyHelper.Reservation reservation =
+                idempotencyHelper.reserveOrReplay(merchantId, idempotencyKey, requestHash, now);
+        if (reservation.isReplay()) {
+            return new CreatePaymentResult(
+                    reservation.replay().status(), reservation.replay().bodyJson(), true);
         }
 
         UUID paymentId = UUID.randomUUID();
@@ -177,19 +124,7 @@ public class PaymentApiService {
         outboxPayload.put("currency", input.currency());
         outboxPayload.put("status", PaymentStatus.CREATED.dbValue());
         outboxPayload.put("createdAt", now);
-        String outboxJson = objectMapper.writeValueAsString(outboxPayload);
-
-        jdbcTemplate.update(
-                """
-                INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload, status, retry_count, next_attempt_at, created_at)
-                VALUES (?, 'PAYMENT', ?, 'payment.created', ?::jsonb, 'PENDING', 0, ?, ?)
-                """,
-                eventId,
-                paymentId,
-                outboxJson,
-                Timestamp.from(now),
-                Timestamp.from(now)
-        );
+        insertOutboxEvent(eventId, paymentId, "payment.created", outboxPayload, now);
 
         PaymentResponse response = new PaymentResponse(
                 paymentId,
@@ -200,17 +135,144 @@ public class PaymentApiService {
                 now
         );
         String responseJson = objectMapper.writeValueAsString(response);
+        idempotencyHelper.storeResponse(reservation.keyRowId(), HttpStatus.CREATED.value(), responseJson);
 
-        jdbcTemplate.update(
-                """
-                UPDATE idempotency_keys
-                SET response_status = ?, response_body = ?::jsonb
-                WHERE id = ?
-                """,
-                HttpStatus.CREATED.value(),
-                responseJson,
-                activeKeyRowId
+        return new CreatePaymentResult(HttpStatus.CREATED.value(), responseJson, false);
+    }
+
+    @Transactional
+    public CreatePaymentResult capturePayment(
+            UUID merchantId,
+            UUID paymentId,
+            String idempotencyKey) {
+        Instant now = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("method", "POST");
+        canonical.put("path", "/v1/payments/" + paymentId + "/capture");
+        String requestHash = idempotencyHelper.hashCanonical(canonical);
+
+        IdempotencyHelper.Reservation reservation =
+                idempotencyHelper.reserveOrReplay(merchantId, idempotencyKey, requestHash, now);
+        if (reservation.isReplay()) {
+            return new CreatePaymentResult(
+                    reservation.replay().status(), reservation.replay().bodyJson(), true);
+        }
+
+        PaymentEntity payment = lockMerchantPaymentOr404(merchantId, paymentId);
+        if (payment.getStatus() != PaymentStatus.AUTHORIZED) {
+            throw new ApiException(HttpStatus.CONFLICT, "INVALID_PAYMENT_STATE",
+                    "Only authorized payments can be captured");
+        }
+
+        long amountPaise = payment.getAmountPaise();
+        long feePaise = FeeCalculator.calculateFeePaise(amountPaise);
+        long netPaise = amountPaise - feePaise;
+
+        LedgerAccountManager.GlobalAccounts globals = ledgerAccountManager.getOrEnsureGlobalAccounts();
+        UUID merchantAccountId = ledgerAccountManager.ensureMerchantAccount(merchantId);
+
+        UUID captureJournalId = ledgerClient.postCaptureJournal(
+                paymentId,
+                globals.clearingAccountId(),
+                merchantAccountId,
+                globals.feesAccountId(),
+                amountPaise,
+                feePaise
         );
+
+        payment.setLedgerCaptureJournalId(captureJournalId);
+        paymentStateMachine.transition(payment, PaymentStatus.CAPTURED, "merchant:" + merchantId, "Payment captured");
+
+        UUID eventId = UUID.randomUUID();
+        Map<String, Object> outboxPayload = new LinkedHashMap<>();
+        outboxPayload.put("eventId", eventId);
+        outboxPayload.put("paymentId", paymentId);
+        outboxPayload.put("merchantId", merchantId);
+        outboxPayload.put("amountPaise", amountPaise);
+        outboxPayload.put("feePaise", feePaise);
+        outboxPayload.put("netPaise", netPaise);
+        outboxPayload.put("currency", payment.getCurrency().trim());
+        outboxPayload.put("status", PaymentStatus.CAPTURED.dbValue());
+        outboxPayload.put("ledgerCaptureJournalId", captureJournalId);
+        outboxPayload.put("createdAt", payment.getUpdatedAt());
+        insertOutboxEvent(eventId, paymentId, "payment.captured", outboxPayload, payment.getUpdatedAt());
+
+        CaptureResponse response = new CaptureResponse(
+                paymentId,
+                PaymentStatus.CAPTURED.dbValue(),
+                amountPaise,
+                feePaise,
+                netPaise,
+                payment.getCurrency().trim(),
+                payment.getMerchantReference(),
+                captureJournalId,
+                payment.getUpdatedAt()
+        );
+        String responseJson = objectMapper.writeValueAsString(response);
+        idempotencyHelper.storeResponse(reservation.keyRowId(), HttpStatus.OK.value(), responseJson);
+
+        return new CreatePaymentResult(HttpStatus.OK.value(), responseJson, false);
+    }
+
+    @Transactional
+    public CreatePaymentResult refundPayment(
+            UUID merchantId,
+            UUID paymentId,
+            String idempotencyKey) {
+        Instant now = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("method", "POST");
+        canonical.put("path", "/v1/payments/" + paymentId + "/refunds");
+        String requestHash = idempotencyHelper.hashCanonical(canonical);
+
+        IdempotencyHelper.Reservation reservation =
+                idempotencyHelper.reserveOrReplay(merchantId, idempotencyKey, requestHash, now);
+        if (reservation.isReplay()) {
+            return new CreatePaymentResult(
+                    reservation.replay().status(), reservation.replay().bodyJson(), true);
+        }
+
+        PaymentEntity payment = lockMerchantPaymentOr404(merchantId, paymentId);
+        if (payment.getStatus() != PaymentStatus.CAPTURED) {
+            throw new ApiException(HttpStatus.CONFLICT, "INVALID_PAYMENT_STATE",
+                    "Only captured payments can be refunded");
+        }
+        UUID captureJournalId = payment.getLedgerCaptureJournalId();
+        if (captureJournalId == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "INVALID_PAYMENT_STATE",
+                    "Payment has no capture journal to reverse");
+        }
+
+        UUID refundJournalId = ledgerClient.reverseJournal(paymentId, captureJournalId);
+
+        payment.setLedgerRefundJournalId(refundJournalId);
+        paymentStateMachine.transition(payment, PaymentStatus.REFUNDED, "merchant:" + merchantId, "Payment refunded");
+
+        UUID eventId = UUID.randomUUID();
+        Map<String, Object> outboxPayload = new LinkedHashMap<>();
+        outboxPayload.put("eventId", eventId);
+        outboxPayload.put("paymentId", paymentId);
+        outboxPayload.put("merchantId", merchantId);
+        outboxPayload.put("amountPaise", payment.getAmountPaise());
+        outboxPayload.put("currency", payment.getCurrency().trim());
+        outboxPayload.put("status", PaymentStatus.REFUNDED.dbValue());
+        outboxPayload.put("ledgerCaptureJournalId", captureJournalId);
+        outboxPayload.put("ledgerRefundJournalId", refundJournalId);
+        outboxPayload.put("createdAt", payment.getUpdatedAt());
+        insertOutboxEvent(eventId, paymentId, "payment.refunded", outboxPayload, payment.getUpdatedAt());
+
+        RefundResponse response = new RefundResponse(
+                paymentId,
+                PaymentStatus.REFUNDED.dbValue(),
+                payment.getAmountPaise(),
+                payment.getCurrency().trim(),
+                payment.getMerchantReference(),
+                captureJournalId,
+                refundJournalId,
+                payment.getUpdatedAt()
+        );
+        String responseJson = objectMapper.writeValueAsString(response);
+        idempotencyHelper.storeResponse(reservation.keyRowId(), HttpStatus.CREATED.value(), responseJson);
 
         return new CreatePaymentResult(HttpStatus.CREATED.value(), responseJson, false);
     }
@@ -275,14 +337,44 @@ public class PaymentApiService {
         return new PaymentPageResponse(page, nextCursor, hasMore);
     }
 
-    private String computeCanonicalRequestHash(CreatePaymentInput input) {
+    private PaymentEntity lockMerchantPaymentOr404(UUID merchantId, UUID paymentId) {
+        PaymentEntity payment = paymentRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Payment not found"));
+        if (!merchantId.equals(payment.getMerchantId())) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Payment not found");
+        }
+        return payment;
+    }
+
+    private void insertOutboxEvent(
+            UUID eventId,
+            UUID paymentId,
+            String eventType,
+            Map<String, Object> outboxPayload,
+            Instant now) {
+        String outboxJson = objectMapper.writeValueAsString(outboxPayload);
+        jdbcTemplate.update(
+                """
+                INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload, status, retry_count, next_attempt_at, created_at)
+                VALUES (?, 'PAYMENT', ?, ?, ?::jsonb, 'PENDING', 0, ?, ?)
+                """,
+                eventId,
+                paymentId,
+                eventType,
+                outboxJson,
+                Timestamp.from(now),
+                Timestamp.from(now)
+        );
+    }
+
+    private static Map<String, Object> canonicalCreateFields(CreatePaymentInput input) {
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("amountPaise", input.amountPaise());
         canonical.put("currency", input.currency());
         canonical.put("merchantReference", input.merchantReference());
         canonical.put("method", CREATE_METHOD);
         canonical.put("path", CREATE_PATH);
-        return ApiKeyGenerator.sha256Hex(objectMapper.writeValueAsString(canonical));
+        return canonical;
     }
 
     private static boolean isDuplicateMerchantReference(DataIntegrityViolationException ex) {
@@ -306,15 +398,6 @@ public class PaymentApiService {
                 rs.getString("merchant_reference"),
                 rs.getTimestamp("created_at").toInstant()
         );
-    }
-
-    private record IdempotencyRow(
-            UUID id,
-            String requestHash,
-            Integer responseStatus,
-            String responseBody,
-            Instant expiresAt
-    ) {
     }
 
     public record CreatePaymentResult(int status, String bodyJson, boolean replayed) {

@@ -12,6 +12,8 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/rayspay_payments_test}
     username: ${SPRING_DATASOURCE_USERNAME:rayspay_payments}
     password: ${SPRING_DATASOURCE_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${PAYMENTS_DB_POOL_SIZE:16}
   jpa:
     hibernate:
       ddl-auto: validate
@@ -35,9 +37,17 @@ management:
 
 payments:
   admin-token: ${PAYMENTS_ADMIN_TOKEN:}
+  processor-secret: ${PAYMENTS_PROCESSOR_SECRET:}
   max-amount-paise: ${PAYMENTS_MAX_AMOUNT_PAISE:10000000}
   max-body-bytes: ${PAYMENTS_MAX_BODY_BYTES:16384}
   trust-proxy-hops: ${PAYMENTS_TRUST_PROXY_HOPS:0}
+  ledger:
+    base-url: ${LEDGER_BASE_URL:http://127.0.0.1:8081}
+    jwt-secret: ${LEDGER_JWT_SECRET:}
+    jwt-issuer: ${LEDGER_JWT_ISSUER:ledgerguard}
+    connect-timeout-ms: ${LEDGER_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${LEDGER_READ_TIMEOUT_MS:5000}
+    bootstrap-on-startup: ${LEDGER_BOOTSTRAP_ON_STARTUP:true}
   rate-limit:
     ip-per-minute: ${PAYMENTS_RATE_LIMIT_IP_PER_MINUTE:300}
     key-per-minute: ${PAYMENTS_RATE_LIMIT_KEY_PER_MINUTE:60}

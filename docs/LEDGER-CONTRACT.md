@@ -12,7 +12,14 @@ Pinned image: `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1` (tag `v1.0.1`, commit `
 
 ## Contract Notes
 
-- **Service JWTs:** Signed with HS256 using the shared secret (`sub`, `roles`, `iss`, `iat`, `exp`).
-- **Persistence:** `services/payments` must persist the returned `journalEntryId` on every capture and refund, and account `id` on account creation, because LedgerGuard `v1.0.1` exposes no REST lookup by `referenceId` or account `code`.
-- **Observed error responses (`v1.0.1`):** Unauthenticated or invalid JWTs return `401` (including `POST /api/v1/dev/token` when disabled in `cloud` profile); missing JWT roles return `403`; `amountPaise <= 0` returns `400`; unbalanced journals, `DEBIT` on `LIABILITY`, and same-identity reversal approval all return `422`.
+- **Service JWTs:** Signed with HS256 using the shared secret (`sub`, `roles`, `iss`, `iat`, `exp`, 60-second expiry). Least privilege per call:
+  - `rayspay-payments`: `INGESTION` for `POST /api/v1/journals`; `OPS_MAKER` for `POST /api/v1/accounts`, `GET /api/v1/accounts`, `POST /api/v1/journals/{id}/reversal-requests`, and `GET /api/v1/reversal-requests`.
+  - `rayspay-sandbox-approver`: `OPS_CHECKER` and `SENIOR_CHECKER` (required above `500000` paise) for `POST /api/v1/reversal-requests/{id}/approve` only.
+  - **Sandbox simplification:** Automatic approval by `rayspay-sandbox-approver` satisfies LedgerGuard's distinct-identity check for local/test workflows, **not** real four-eyes control. A real deployment would use human or separate-system approvals and an identity provider.
+- **Persistence:** `services/payments` must persist the returned `journalEntryId` on every capture and refund, and account `id` on account creation, because LedgerGuard `v1.0.1` exposes no REST lookup by `referenceId` or account `code` (account conflict recovery pages `GET /api/v1/accounts?page=N&size=100`).
+- **Observed reversal retry behavior (`v1.0.1`):**
+  - `POST /api/v1/journals/{journalId}/reversal-requests` returns `409 Conflict` both when a `PENDING` reversal request already exists and when the journal is already `REVERSED`.
+  - On `409`, `services/payments` pages `GET /api/v1/reversal-requests?status=PENDING` (and then `status=APPROVED`) to match `journalEntryId`: if `PENDING`, it approves that existing request `id`; if `APPROVED`, it returns its `reversalJournalId` without creating a duplicate request.
+  - `POST /api/v1/reversal-requests/{requestId}/approve` checks `Idempotency-Key` **before** checking whether the request is still `PENDING`, so retrying approval with the same `Idempotency-Key` (`refund:<paymentId>`) safely replays `201` with the existing reversal `journalEntryId`.
+- **Observed error responses (`v1.0.1`):** Error bodies are RFC 9457 `ProblemDetail` (`type`, `title`, `status`, `detail`, `instance`; no `code` field). Unauthenticated or invalid JWTs return `401` (including `POST /api/v1/dev/token` when disabled in `cloud` profile); missing JWT roles return `403`; `amountPaise <= 0` returns `400`; unbalanced journals, `DEBIT` on `LIABILITY`, and same-identity reversal approval all return `422`.
 - **Container runtime note (`v1.0.1`):** `v1.0.1` fixed the `v1.0.0` `OutOfMemoryError: Metaspace` startup failure by raising the image's default `JAVA_OPTS` to `-XX:MaxMetaspaceSize=192m` (measured), so no `JAVA_OPTS` override is required.

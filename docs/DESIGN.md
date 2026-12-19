@@ -49,8 +49,13 @@ Allowed transitions:
 
 Ledger effects
 - authorized: no money moves (a hold record only).
-- captured: one 3-leg `PAYMENT` journal posted via LedgerGuard (`POST /api/v1/journals`): `DEBIT` customer clearing (`ASSET`) for the gross amount, `CREDIT` merchant payable (`LIABILITY`) for the net amount, and `CREDIT` platform fees (`REVENUE`) for the fee (LedgerGuard allows `DEBIT` only on `ASSET` and `CREDIT` only on `LIABILITY` or `REVENUE` for `PAYMENT` journals). The payments service stores the returned `journalEntryId` for every capture because LedgerGuard has no lookup by payment reference.
-- refunded: exact reversal of the capture journal via LedgerGuard's two-step reversal flow (request, then approval by a different identity than both the requester and the original journal's creator; amounts above `500000` paise require `SENIOR_CHECKER`). The payments service uses two separate service identities—one for posting and requesting, and one automatic sandbox approver—and stores the returned reversal `journalEntryId`. This automatic approval is a sandbox simplification, not real four-eyes control.
+- captured: one 3-leg `PAYMENT` journal posted via LedgerGuard (`POST /api/v1/journals`) with deterministic `Idempotency-Key` and `referenceId` set to `capture:<paymentId>`: `DEBIT` customer clearing (`ASSET`) for the gross amount, `CREDIT` merchant payable (`LIABILITY`) for the net amount, and `CREDIT` platform fees (`REVENUE`) for the fee (omitted when fee is `0`, yielding a 2-leg journal). LedgerGuard allows `DEBIT` only on `ASSET` and `CREDIT` only on `LIABILITY` or `REVENUE` for `PAYMENT` journals. The payments service stores the returned `journalEntryId` for every capture because LedgerGuard has no lookup by payment reference.
+- refunded: exact reversal of the capture journal via LedgerGuard's two-step reversal flow (request with reason `refund:<paymentId>`, then approval with deterministic `Idempotency-Key` `refund:<paymentId>` by a different identity than both the requester and the original journal's creator; amounts above `500000` paise require `SENIOR_CHECKER`). The payments service uses two separate service identities—`rayspay-payments` for posting and requesting, and `rayspay-sandbox-approver` for automatic sandbox approval—and stores the returned reversal `journalEntryId`. This automatic approval is a sandbox simplification, not real four-eyes control.
+
+Deterministic LedgerGuard account codes:
+- Global customer clearing (`ASSET`): `RAYSPAY-CLEARING`
+- Global platform fees (`REVENUE`): `RAYSPAY-FEES`
+- Per-merchant payable (`LIABILITY`): `RAYSPAY-MERCHANT-<merchantId>`
 
 ## 5. API (v1, payments service)
 
@@ -78,7 +83,7 @@ Errors use one JSON shape: `code`, `message`, `requestId`. No stack traces or in
 2. A relay inside the payments service posts outbox events to the gateway. Delivery is at-least-once; every event has a stable `eventId`.
 3. The gateway verifies the internal signature, deduplicates by `eventId`, signs the payload with the merchant's webhook secret (hookmend's existing signature over timestamp, event id and raw body), and delivers it with retries and backoff.
 4. Merchants must treat webhooks as at-least-once and dedupe by `eventId`. This is documented.
-5. Simulator callbacks into the payments service are signed with an HMAC secret and deduplicated by event id.
+5. Simulator callbacks into the payments service (`POST /internal/processor-events`) are signed with `HMAC-SHA256("<timestamp>.<eventId>.<rawBody>")` using `PAYMENTS_PROCESSOR_SECRET` (headers `X-Rayspay-Timestamp`, `X-Rayspay-Signature`, ±5 minute window, verified on raw bytes before parsing) and deduplicated by `eventId`. Events for payments no longer in `created` are recorded and answered `200 {"result":"ignored"}`.
 6. LedgerGuard's own outbox stays off (in-memory transport, no Kafka); the payments service's outbox feeds the gateway.
 
 ## 7. Simulator

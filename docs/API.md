@@ -44,6 +44,79 @@ Response (`201 Created`):
 }
 ```
 
+### Capture Payment — `POST /v1/payments/{id}/capture`
+
+Moves an `authorized` payment to `captured` by posting a single balanced `PAYMENT` journal to LedgerGuard `v1.0.1` (`Idempotency-Key` and `referenceId` set to `capture:<paymentId>`):
+- `DEBIT` customer clearing (`ASSET`) for `amountPaise`
+- `CREDIT` merchant payable (`LIABILITY`) for `amountPaise - feePaise`
+- `CREDIT` platform fees (`REVENUE`) for `feePaise` (omitted when `feePaise == 0`, producing a 2-leg journal)
+
+Platform fee is integer arithmetic, 2% rounded half up in paise: `feePaise = (amountPaise * 2 + 50) / 100`.
+
+- **Required headers:** `Authorization: Bearer rk_test_xxx`, `Idempotency-Key`
+- **Body:** Optional (empty or `{}`; any unknown fields are rejected with `400`).
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/payments/5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11/capture \
+  -H "Authorization: Bearer rk_test_xxx" \
+  -H "Idempotency-Key: cap-order-1001"
+```
+
+Response (`200 OK`):
+
+```json
+{
+  "id": "5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11",
+  "status": "captured",
+  "amountPaise": 10000,
+  "feePaise": 200,
+  "netPaise": 9800,
+  "currency": "INR",
+  "merchantReference": "order-1001",
+  "ledgerCaptureJournalId": "a7d1a9f0-2e11-4f3b-8e2a-5b0c7c7e2e5a",
+  "updatedAt": "2026-12-19T03:31:00.123456Z"
+}
+```
+
+### Refund Payment — `POST /v1/payments/{id}/refunds`
+
+Executes a full refund of a `captured` payment via LedgerGuard's two-step reversal workflow (request by `rayspay-payments`, approval by `rayspay-sandbox-approver` with deterministic approval `Idempotency-Key` `refund:<paymentId>`).
+
+- **Required headers:** `Authorization: Bearer rk_test_xxx`, `Idempotency-Key`
+- **Body:** Optional (empty or `{}`; any unknown fields are rejected with `400`).
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/payments/5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11/refunds \
+  -H "Authorization: Bearer rk_test_xxx" \
+  -H "Idempotency-Key: ref-order-1001"
+```
+
+Response (`201 Created`):
+
+```json
+{
+  "id": "5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11",
+  "status": "refunded",
+  "amountPaise": 10000,
+  "currency": "INR",
+  "merchantReference": "order-1001",
+  "ledgerCaptureJournalId": "a7d1a9f0-2e11-4f3b-8e2a-5b0c7c7e2e11",
+  "ledgerRefundJournalId": "b8e2b0a1-3f22-4a4c-9f3b-6c1d8e9f3f6b",
+  "updatedAt": "2026-12-19T03:32:00.123456Z"
+}
+```
+
+### Processor Event Callback (Internal) — `POST /internal/processor-events`
+
+Receives HMAC-signed authorization outcomes from the simulator. Not reachable with a merchant API key or admin token.
+
+- **Required headers:**
+  - `Content-Type: application/json`
+  - `X-Rayspay-Timestamp`: Unix epoch seconds (must be within `±300` seconds)
+  - `X-Rayspay-Signature`: lowercase hex `HMAC-SHA256("<timestamp>.<eventId>.<rawBody>")` keyed with `PAYMENTS_PROCESSOR_SECRET`, verified against the raw body bytes before parsing
+- **Body:** `{ "eventId": "<UUID>", "paymentId": "<UUID>", "type": "authorization_succeeded" | "authorization_failed", "reason": "<optional, max 200 chars>" }`. Unknown fields rejected with `400`; string fields checked by `RealCardDataGuard`.
+- **Deduplication & state handling:** Deduplicated by `eventId` in `processor_events` (replays return the stored response). Events for payments no longer in `created` are recorded and return `200 {"result":"ignored"}` without moving money or changing state. Unknown `paymentId` returns `404`.
+
 ### Get Payment — `GET /v1/payments/{id}`
 
 Returns a single payment belonging to the authenticated merchant. Missing IDs and another merchant's IDs return the exact same `404`.
@@ -103,6 +176,7 @@ Response (`200 OK`):
 | `404` | `NOT_FOUND` | Payment not found (or owned by another merchant) |
 | `409` | `DUPLICATE_MERCHANT_REFERENCE` | `merchantReference` already exists for this merchant under a different `Idempotency-Key` |
 | `409` | `IDEMPOTENCY_IN_PROGRESS` | Another request with the same `Idempotency-Key` is still completing (`Retry-After` header set) |
+| `409` | `INVALID_PAYMENT_STATE` | Operation not allowed in the payment's current status (e.g. capture before `authorized`, refund before `captured`, or duplicate capture/refund) |
 | `409` | `INVALID_STATE_TRANSITION` | Payment state transition rejected by the state machine |
 | `413` | `PAYLOAD_TOO_LARGE` | Request body exceeds `16 KB` |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | `Content-Type` is not `application/json` |
@@ -110,3 +184,5 @@ Response (`200 OK`):
 | `422` | `REAL_CARD_DATA_REJECTED` | Request contains a standalone 13–19 digit Luhn-valid sequence (never echoed or logged). Best-effort test-mode safeguard, not a security control: skips canonical UUID `Idempotency-Key` values, ignores digit runs touching letters or digits, and does not detect card numbers split by other separators or hidden in longer digit strings |
 | `429` | `RATE_LIMIT_EXCEEDED` | Per-IP or per-API-key rate limit exceeded (`Retry-After` header set) |
 | `500` | `INTERNAL_ERROR` | Unexpected internal error (details omitted) |
+| `502` | `PAYMENT_LEDGER_REJECTED` | LedgerGuard rejected the request with a `4xx` response |
+| `503` | `PAYMENT_LEDGER_UNAVAILABLE` | LedgerGuard timed out, was unreachable, or returned `5xx` |

@@ -23,6 +23,10 @@ while ($auditSecret -eq $jwtSecret) {
 $dbPassword = New-RandomHex 24
 $paymentsDbPassword = New-RandomHex 24
 $paymentsAdminToken = New-RandomHex 32
+$paymentsProcessorSecret = New-RandomHex 32
+while ($paymentsProcessorSecret -eq $jwtSecret -or $paymentsProcessorSecret -eq $auditSecret) {
+    $paymentsProcessorSecret = New-RandomHex 32
+}
 
 $content = @"
 RAYSPAY_MODE=test
@@ -43,6 +47,8 @@ PAYMENTS_DB=rayspay_payments_test
 PAYMENTS_DB_USER=rayspay_payments
 PAYMENTS_DB_PASSWORD=$paymentsDbPassword
 PAYMENTS_ADMIN_TOKEN=$paymentsAdminToken
+PAYMENTS_PROCESSOR_SECRET=$paymentsProcessorSecret
+LEDGER_JWT_ISSUER=ledgerguard
 "@
 
 # Write LF-normalized UTF-8 without BOM so Docker Compose parses cleanly
