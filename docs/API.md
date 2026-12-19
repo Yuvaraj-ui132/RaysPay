@@ -212,3 +212,46 @@ Response (`200 OK`):
 | `502` | `PAYMENT_LEDGER_REJECTED` | LedgerGuard rejected the request with a `4xx` response |
 | `503` | `PAYMENT_LEDGER_UNAVAILABLE` | LedgerGuard timed out, was unreachable, or returned `5xx` |
 | `503` | `PAYMENT_PROCESSOR_UNAVAILABLE` | Simulator timed out, was unreachable, or returned non-`200`/`202` |
+
+---
+
+## Manual curl walkthrough (bash)
+
+Start the stack first (`bash scripts/gen-dev-secrets.sh && docker compose --env-file .env -f infra/docker-compose.yml up -d --wait`), then run:
+
+```bash
+# Bootstrap a test merchant (copy the returned apiKey once)
+ADMIN_TOKEN="$(grep '^PAYMENTS_ADMIN_TOKEN=' .env | cut -d= -f2-)"
+curl -sS -X POST http://127.0.0.1:8080/internal/merchants \
+  -H "X-Admin-Token: ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Demo Merchant"}'
+
+# Create -> confirm -> capture -> refund a fake payment (replace placeholders)
+API_KEY="rk_test_xxx"
+PAYMENT_ID="replace-with-payment-id"
+
+curl -sS -X POST http://127.0.0.1:8080/v1/payments \
+  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: demo-create-1" \
+  -d '{"amountPaise":10000,"currency":"INR","merchantReference":"demo-1"}'
+
+curl -sS -X POST "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}/confirm" \
+  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: demo-confirm-1" \
+  -d '{"testScenario":"success"}'
+
+# Wait ~1 s for the simulator callback to mark the payment "authorized", then:
+curl -sS "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}" \
+  -H "Authorization: Bearer ${API_KEY}"
+
+curl -sS -X POST "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}/capture" \
+  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Idempotency-Key: demo-capture-1"
+
+curl -sS -X POST "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}/refunds" \
+  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Idempotency-Key: demo-refund-1"
+```

@@ -21,53 +21,51 @@ Rayspay combines double-entry ledger accounting and reliable webhook infrastruct
 
 ## Try It
 
-Start PostgreSQL, LedgerGuard `v1.0.1`, the simulator, and the payments service (test mode only, fake money only):
+**Prerequisites:** Docker Desktop running and Node.js 20+.
 
+1. **Generate local dev secrets** (creates a git-ignored `.env`):
+   - **bash (Linux/macOS):**
+     ```bash
+     bash scripts/gen-dev-secrets.sh
+     ```
+   - **PowerShell (Windows):**
+     ```powershell
+     powershell -ExecutionPolicy Bypass -File scripts/gen-dev-secrets.ps1
+     ```
+
+2. **Start the stack:**
+   ```bash
+   docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
+   ```
+
+3. **Run the end-to-end demo** (fake money only):
+   ```bash
+   node scripts/demo.mjs
+   ```
+
+Example output:
+
+```text
+Rayspay demo (TEST MODE ONLY, fake money) — scenario: success
+1. Created test merchant 5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11 (key prefix: rk_test_aB3d...)
+2. Created payment 8f1e2d3c-4b5a-4c6d-8e9f-0a1b2c3d4e5f for Rs 100.00 (status: created)
+3. Requested authorization from simulator (scenario: success)
+4. Simulator callback arrived — payment is now "authorized"
+5. Captured Rs 100.00 (fee: Rs 2.00, net to merchant: Rs 98.00)
+6. Ledger after capture: clearing Rs 100.00, merchant Rs 98.00, platform fees Rs 2.00
+7. Refunded Rs 100.00 (status: refunded)
+8. Ledger after refund: clearing Rs 0.00, merchant Rs 0.00, platform fees Rs 0.00
+Demo complete!
+```
+
+**Scenarios:** pass any scenario as an argument, for example `node scripts/demo.mjs insufficient_funds`. Valid values: `success` (default), `insufficient_funds`, `bank_timeout`, `late_callback`, `duplicate_callback`, `out_of_order`, `random`.
+
+**Stop and clean up everything:**
 ```bash
-# 1. Generate local .env with random dev secrets (Linux/macOS; on Windows run ./scripts/gen-dev-secrets.ps1)
-bash scripts/gen-dev-secrets.sh
-
-# 2. Start the stack
-docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
-
-# 3. Bootstrap a test merchant (copy the printed apiKey once)
-ADMIN_TOKEN="$(grep '^PAYMENTS_ADMIN_TOKEN=' .env | cut -d= -f2-)"
-curl -sS -X POST http://127.0.0.1:8080/internal/merchants \
-  -H "X-Admin-Token: ${ADMIN_TOKEN}" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Demo Merchant"}'
-
-# 4. Create -> confirm -> capture -> refund a fake payment (replace placeholders)
-API_KEY="rk_test_xxx"
-PAYMENT_ID="replace-with-payment-id"
-
-curl -sS -X POST http://127.0.0.1:8080/v1/payments \
-  -H "Authorization: Bearer ${API_KEY}" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: demo-create-1" \
-  -d '{"amountPaise":10000,"currency":"INR","merchantReference":"demo-1"}'
-
-curl -sS -X POST "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}/confirm" \
-  -H "Authorization: Bearer ${API_KEY}" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: demo-confirm-1" \
-  -d '{"testScenario":"success"}'
-
-# Wait ~1 s for the simulator callback to mark the payment "authorized", then:
-curl -sS "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}" \
-  -H "Authorization: Bearer ${API_KEY}"
-
-curl -sS -X POST "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}/capture" \
-  -H "Authorization: Bearer ${API_KEY}" \
-  -H "Idempotency-Key: demo-capture-1"
-
-curl -sS -X POST "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}/refunds" \
-  -H "Authorization: Bearer ${API_KEY}" \
-  -H "Idempotency-Key: demo-refund-1"
-
-# 5. Clean up
 docker compose --env-file .env -f infra/docker-compose.yml down -v
 ```
+
+For manual `curl` steps, see [Manual curl walkthrough (bash)](./docs/API.md#manual-curl-walkthrough-bash).
 
 ## Related Projects
 
