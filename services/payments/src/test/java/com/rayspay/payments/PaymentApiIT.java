@@ -540,7 +540,7 @@ class PaymentApiIT {
         for (int i = 0; i < 12; i++) {
             MvcResult res = mockMvc.perform(post("/v1/payments")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchantA.apiKey())
-                            .header(PaymentController.IDEMPOTENCY_KEY_HEADER, "pg-" + i + "-" + UUID.randomUUID())
+                            .header(PaymentController.IDEMPOTENCY_KEY_HEADER, "pg-item-" + (char) ('a' + i))
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"amountPaise\":" + (1000 + i) + ",\"currency\":\"INR\"}"))
                     .andExpect(status().isCreated())
