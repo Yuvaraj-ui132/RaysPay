@@ -89,7 +89,6 @@ public class ProcessorEventController {
         }
 
         JsonNode root = parseStrictJsonObject(rawBody);
-        RealCardDataGuard.assertNoCardData(root);
 
         ProcessorEventService.ProcessorEventInput input = validatePayload(root, rawEventId);
         ProcessorEventService.ProcessorEventResult result = eventService.handleEvent(input);
@@ -146,7 +145,7 @@ public class ProcessorEventController {
         return root;
     }
 
-    private ProcessorEventService.ProcessorEventInput validatePayload(JsonNode root, String rawEventId) {
+    static ProcessorEventService.ProcessorEventInput validatePayload(JsonNode root, String rawEventId) {
         for (Map.Entry<String, JsonNode> entry : root.properties()) {
             if (!ALLOWED_FIELDS.contains(entry.getKey())) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
@@ -180,6 +179,8 @@ public class ProcessorEventController {
             }
             if (reason.isEmpty()) {
                 reason = null;
+            } else {
+                RealCardDataGuard.assertNoCardData(reason);
             }
         }
 

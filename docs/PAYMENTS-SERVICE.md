@@ -46,6 +46,11 @@ Implemented in `PaymentStateMachine` (`canTransition(from, to)` and `@Transactio
 - **`POST /internal/merchants`:** Bootstraps a merchant and returns the plaintext `rk_test_` key once. Protected by `X-Admin-Token` against `PAYMENTS_ADMIN_TOKEN` (fail-closed at startup: non-blank, `>= 24` chars, not `change-me`; constant-time check).
 - **Actuator:** Only `/actuator/health` is exposed (`show-details: never`).
 
+## Known Limits
+
+- **Ledger call inside database transaction:** During capture and refund, the LedgerGuard HTTP call runs inside the PostgreSQL transaction while holding the payment row lock and a pooled Hikari connection for up to the 5-second read timeout. Capture and refund throughput is therefore bounded by the connection pool size (`16` by default via `PAYMENTS_DB_POOL_SIZE`).
+- **Sandbox reversal approver:** Automatic approval by `rayspay-sandbox-approver` satisfies LedgerGuard's distinct-identity check for test mode only; it is **not** real four-eyes control.
+
 ## Running Tests
 
 Requires **JDK 21**, **Maven 3.9+**, and **Docker** (for Testcontainers PostgreSQL):
