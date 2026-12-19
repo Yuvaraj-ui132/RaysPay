@@ -72,6 +72,9 @@ class PaymentApiIT {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("payments.admin-token", () -> TEST_ADMIN_TOKEN);
+        registry.add("payments.processor-secret", () -> "test-suite-processor-secret-at-least-32-bytes!");
+        registry.add("payments.ledger.jwt-secret", () -> "test-suite-ledger-jwt-secret-at-least-32-bytes!");
+        registry.add("payments.ledger.bootstrap-on-startup", () -> false);
         registry.add("payments.max-amount-paise", () -> MAX_AMOUNT);
         registry.add("payments.rate-limit.ip-per-minute", () -> 5000);
         registry.add("payments.rate-limit.key-per-minute", () -> 5000);

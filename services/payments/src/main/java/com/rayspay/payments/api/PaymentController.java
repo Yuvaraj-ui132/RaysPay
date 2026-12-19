@@ -87,6 +87,26 @@ public class PaymentController {
         return builder.body(result.bodyJson());
     }
 
+    @PostMapping(value = "/{id}/capture", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<String> capturePayment(@PathVariable UUID id, HttpServletRequest request) throws IOException {
+        UUID merchantId = requireMerchantId(request);
+        String idempotencyKey = validateIdempotencyKey(request.getHeader(IDEMPOTENCY_KEY_HEADER));
+        validateEmptyOrEmptyObjectBody(request);
+
+        PaymentApiService.CreatePaymentResult result = paymentApiService.capturePayment(merchantId, id, idempotencyKey);
+        return toJsonResponse(result);
+    }
+
+    @PostMapping(value = "/{id}/refunds", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<String> refundPayment(@PathVariable UUID id, HttpServletRequest request) throws IOException {
+        UUID merchantId = requireMerchantId(request);
+        String idempotencyKey = validateIdempotencyKey(request.getHeader(IDEMPOTENCY_KEY_HEADER));
+        validateEmptyOrEmptyObjectBody(request);
+
+        PaymentApiService.CreatePaymentResult result = paymentApiService.refundPayment(merchantId, id, idempotencyKey);
+        return toJsonResponse(result);
+    }
+
     @GetMapping(value = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
     public PaymentResponse getPayment(@PathVariable UUID id, HttpServletRequest request) {
         UUID merchantId = requireMerchantId(request);
@@ -106,6 +126,37 @@ public class PaymentController {
                 ? null
                 : PaymentCursor.decode(cursorParam.trim());
         return paymentApiService.listPayments(merchantId, statusFilter, limit, cursor);
+    }
+
+    private ResponseEntity<String> toJsonResponse(PaymentApiService.CreatePaymentResult result) {
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(result.status())
+                .contentType(MediaType.APPLICATION_JSON);
+        if (result.replayed()) {
+            builder.header(IDEMPOTENT_REPLAYED_HEADER, "true");
+        }
+        return builder.body(result.bodyJson());
+    }
+
+    private void validateEmptyOrEmptyObjectBody(HttpServletRequest request) throws IOException {
+        byte[] rawBody = request.getInputStream().readNBytes(maxBodyBytes + 1);
+        if (rawBody.length > maxBodyBytes) {
+            throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE",
+                    "Request body exceeds " + maxBodyBytes + " bytes limit");
+        }
+        if (rawBody.length == 0) {
+            return;
+        }
+        String trimmed = new String(rawBody, java.nio.charset.StandardCharsets.UTF_8).trim();
+        if (trimmed.isEmpty()) {
+            return;
+        }
+        requireJsonContentType(request);
+        JsonNode root = parseStrictJsonObject(rawBody);
+        RealCardDataGuard.assertNoCardData(root);
+        if (!root.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                    "Unknown field in request body");
+        }
     }
 
     private UUID requireMerchantId(HttpServletRequest request) {

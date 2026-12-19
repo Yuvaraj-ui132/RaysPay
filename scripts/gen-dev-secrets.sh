@@ -33,6 +33,10 @@ done
 db_password="$(gen_hex_24)"
 payments_db_password="$(gen_hex_24)"
 payments_admin_token="$(gen_hex_32)"
+payments_processor_secret="$(gen_hex_32)"
+while [ "${payments_processor_secret}" = "${jwt_secret}" ] || [ "${payments_processor_secret}" = "${audit_secret}" ]; do
+  payments_processor_secret="$(gen_hex_32)"
+done
 
 umask 077
 cat > "${ENV_FILE}" <<EOF
@@ -54,6 +58,8 @@ PAYMENTS_DB=rayspay_payments_test
 PAYMENTS_DB_USER=rayspay_payments
 PAYMENTS_DB_PASSWORD=${payments_db_password}
 PAYMENTS_ADMIN_TOKEN=${payments_admin_token}
+PAYMENTS_PROCESSOR_SECRET=${payments_processor_secret}
+LEDGER_JWT_ISSUER=ledgerguard
 EOF
 
 chmod 600 "${ENV_FILE}"
