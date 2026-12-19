@@ -142,7 +142,7 @@ public class PaymentController {
                     "Idempotency-Key header is required");
         }
         String trimmed = headerValue.trim();
-        RealCardDataGuard.assertNoCardData(trimmed);
+        RealCardDataGuard.assertNoCardDataForIdempotencyKey(trimmed);
         if (!SAFE_IDENTIFIER.matcher(trimmed).matches()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "Idempotency-Key must be 1 to 128 characters matching [A-Za-z0-9_.:-]");

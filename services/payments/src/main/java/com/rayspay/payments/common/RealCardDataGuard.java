@@ -8,12 +8,19 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Test-mode safeguard that rejects any string containing a 13–19 digit Luhn-valid sequence
- * (allowing single spaces or hyphens between digit groups) without echoing or logging the value.
+ * Best-effort test-mode safeguard (not a security control) that rejects strings containing a
+ * standalone 13–19 digit Luhn-valid sequence (allowing single spaces or hyphens between digit
+ * groups) without echoing or logging the value.
+ *
+ * <p>Digit runs touching a letter or digit on either side are ignored, and canonical UUID
+ * {@code Idempotency-Key} values (8-4-4-4-12 hex digits) are skipped.
  */
 public final class RealCardDataGuard {
 
-    private static final Pattern CANDIDATE_PAN = Pattern.compile("(?<!\\d)\\d(?:[ -]?\\d){12,18}(?!\\d)");
+    private static final Pattern CANDIDATE_PAN =
+            Pattern.compile("(?<![\\p{L}\\p{N}])\\d(?:[ -]?\\d){12,18}(?![\\p{L}\\p{N}])");
+    private static final Pattern CANONICAL_UUID =
+            Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
     private static final String ERROR_MESSAGE = "Real card numbers are not permitted in test mode";
 
     private RealCardDataGuard() {
@@ -29,6 +36,20 @@ public final class RealCardDataGuard {
         if (containsCardData(value)) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "REAL_CARD_DATA_REJECTED", ERROR_MESSAGE);
         }
+    }
+
+    /**
+     * Checks an {@code Idempotency-Key} value, skipping canonical UUIDs (8-4-4-4-12 hex digits).
+     */
+    public static void assertNoCardDataForIdempotencyKey(String idempotencyKey) {
+        if (isCanonicalUuid(idempotencyKey)) {
+            return;
+        }
+        assertNoCardData(idempotencyKey);
+    }
+
+    public static boolean isCanonicalUuid(String value) {
+        return value != null && CANONICAL_UUID.matcher(value).matches();
     }
 
     public static boolean containsCardData(JsonNode node) {

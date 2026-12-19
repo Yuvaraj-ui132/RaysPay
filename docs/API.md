@@ -107,6 +107,6 @@ Response (`200 OK`):
 | `413` | `PAYLOAD_TOO_LARGE` | Request body exceeds `16 KB` |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | `Content-Type` is not `application/json` |
 | `422` | `IDEMPOTENCY_KEY_REUSED` | `Idempotency-Key` reused with a different request payload |
-| `422` | `REAL_CARD_DATA_REJECTED` | Request contains a 13–19 digit Luhn-valid sequence (never echoed or logged) |
+| `422` | `REAL_CARD_DATA_REJECTED` | Request contains a standalone 13–19 digit Luhn-valid sequence (never echoed or logged). Best-effort test-mode safeguard, not a security control: skips canonical UUID `Idempotency-Key` values, ignores digit runs touching letters or digits, and does not detect card numbers split by other separators or hidden in longer digit strings |
 | `429` | `RATE_LIMIT_EXCEEDED` | Per-IP or per-API-key rate limit exceeded (`Retry-After` header set) |
 | `500` | `INTERNAL_ERROR` | Unexpected internal error (details omitted) |
