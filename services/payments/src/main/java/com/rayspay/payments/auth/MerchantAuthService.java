@@ -24,6 +24,11 @@ public class MerchantAuthService {
 
     @Transactional(readOnly = true)
     public Optional<UUID> authenticate(String presentedKey) {
+        return authenticateWithPrefix(presentedKey).map(AuthenticatedMerchant::merchantId);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<AuthenticatedMerchant> authenticateWithPrefix(String presentedKey) {
         if (!ApiKeyGenerator.hasValidFormat(presentedKey)) {
             return Optional.empty();
         }
@@ -44,6 +49,9 @@ public class MerchantAuthService {
         if (!hashMatches || candidate.getRevokedAt() != null) {
             return Optional.empty();
         }
-        return Optional.of(candidate.getMerchantId());
+        return Optional.of(new AuthenticatedMerchant(candidate.getMerchantId(), candidate.getKeyPrefix()));
+    }
+
+    public record AuthenticatedMerchant(UUID merchantId, String keyPrefix) {
     }
 }

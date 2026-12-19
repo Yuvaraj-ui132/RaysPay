@@ -1,0 +1,112 @@
+# Rayspay Payments API (`v1`)
+
+> **TEST MODE ONLY — FAKE MONEY.** Never send real card numbers, real bank details, or production credentials.
+
+All `/v1/**` endpoints require `Authorization: Bearer rk_test_xxx` (obtained once from `POST /internal/merchants`) and return JSON. Every response includes `X-Request-Id`. Errors always follow `{ "code": "...", "message": "...", "requestId": "..." }` with no stack traces.
+
+Rate limits are **single-instance and in-memory** (default `300/min` per IP before authentication, `60/min` per API key after authentication; `429` includes `Retry-After`).
+
+---
+
+## Endpoints
+
+### Create Payment — `POST /v1/payments`
+
+Creates a test payment in status `created`, appends an audit row (`from: null` → `to: "created"`, actor `merchant:<id>`), and writes a `payment.created` row to `outbox_events` inside one database transaction.
+
+- **Required headers:**
+  - `Authorization: Bearer rk_test_xxx`
+  - `Content-Type: application/json`
+  - `Idempotency-Key: <1–128 chars matching [A-Za-z0-9_.:-]>`
+- **Body (max 16 KB; unknown fields and wrong types rejected with `400`):**
+  - `amountPaise` (required integer, `1` to `PAYMENTS_MAX_AMOUNT_PAISE`, default `10000000`)
+  - `currency` (optional, must be `"INR"`)
+  - `merchantReference` (optional, `1–128` chars matching `[A-Za-z0-9_.:-]`, unique per merchant)
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/payments \
+  -H "Authorization: Bearer rk_test_xxx" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: idem-order-1001" \
+  -d '{"amountPaise":10000,"currency":"INR","merchantReference":"order-1001"}'
+```
+
+Response (`201 Created`):
+
+```json
+{
+  "id": "5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11",
+  "status": "created",
+  "amountPaise": 10000,
+  "currency": "INR",
+  "merchantReference": "order-1001",
+  "createdAt": "2026-12-19T03:30:00.123456Z"
+}
+```
+
+### Get Payment — `GET /v1/payments/{id}`
+
+Returns a single payment belonging to the authenticated merchant. Missing IDs and another merchant's IDs return the exact same `404`.
+
+```bash
+curl -sS http://127.0.0.1:8080/v1/payments/5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11 \
+  -H "Authorization: Bearer rk_test_xxx"
+```
+
+### List Payments — `GET /v1/payments`
+
+Keyset-paginated list (`ORDER BY created_at DESC, id DESC`) scoped to the authenticated merchant.
+
+- **Query parameters (all optional):**
+  - `status`: `created`, `authorized`, `captured`, `failed`, or `refunded`
+  - `limit`: integer `1`–`100` (default `20`)
+  - `cursor`: opaque cursor from the previous response's `nextCursor`
+
+```bash
+curl -sS "http://127.0.0.1:8080/v1/payments?status=created&limit=20" \
+  -H "Authorization: Bearer rk_test_xxx"
+```
+
+Response (`200 OK`):
+
+```json
+{
+  "data": [],
+  "nextCursor": null,
+  "hasMore": false
+}
+```
+
+---
+
+## Idempotency Rules
+
+- Scoped to `(merchant_id, Idempotency-Key)`.
+- Request hash is the SHA-256 of the canonical form of method, path, and normalized body (`amountPaise`, `currency`, `merchantReference`).
+- Reserved atomically with a PostgreSQL unique constraint (`INSERT ... ON CONFLICT (merchant_id, key) DO NOTHING` + `SELECT ... FOR UPDATE`) inside the same transaction as `payments`, `payment_events`, and `outbox_events`.
+- **Same key + same request:** Returns the stored status and body with header `Idempotent-Replayed: true` and creates no duplicate rows.
+- **Same key + different request:** Returns `422 IDEMPOTENCY_KEY_REUSED`.
+- **Concurrent duplicate request:** Waits on the row lock and replays once committed (or returns `409 IDEMPOTENCY_IN_PROGRESS` with `Retry-After` if an active reservation has not yet completed).
+- **Transaction failure:** Rolls back everything, including the idempotency key reservation.
+- **Expiration:** Keys expire after **24 hours** and are deleted in bounded batches by a scheduled cleanup task. Expired keys may be reused.
+
+---
+
+## Error Codes
+
+| HTTP Status | `code` | Meaning |
+| --- | --- | --- |
+| `400` | `INVALID_JSON` | Empty body, malformed JSON, duplicate keys, or trailing tokens |
+| `400` | `INVALID_REQUEST` | Missing/invalid header, unknown field, wrong type, out-of-range amount, invalid currency/reference/status/limit |
+| `400` | `INVALID_CURSOR` | Malformed or tampered pagination cursor |
+| `401` | `UNAUTHORIZED` | Missing, malformed, non-`rk_test_`, unknown, or revoked API key (identical response); or invalid admin token on `/internal/**` |
+| `404` | `NOT_FOUND` | Payment not found (or owned by another merchant) |
+| `409` | `DUPLICATE_MERCHANT_REFERENCE` | `merchantReference` already exists for this merchant under a different `Idempotency-Key` |
+| `409` | `IDEMPOTENCY_IN_PROGRESS` | Another request with the same `Idempotency-Key` is still completing (`Retry-After` header set) |
+| `409` | `INVALID_STATE_TRANSITION` | Payment state transition rejected by the state machine |
+| `413` | `PAYLOAD_TOO_LARGE` | Request body exceeds `16 KB` |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | `Content-Type` is not `application/json` |
+| `422` | `IDEMPOTENCY_KEY_REUSED` | `Idempotency-Key` reused with a different request payload |
+| `422` | `REAL_CARD_DATA_REJECTED` | Request contains a standalone 13–19 digit Luhn-valid sequence (never echoed or logged). Best-effort test-mode safeguard, not a security control: skips canonical UUID `Idempotency-Key` values, ignores digit runs touching letters or digits, and does not detect card numbers split by other separators or hidden in longer digit strings |
+| `429` | `RATE_LIMIT_EXCEEDED` | Per-IP or per-API-key rate limit exceeded (`Retry-After` header set) |
+| `500` | `INTERNAL_ERROR` | Unexpected internal error (details omitted) |
