@@ -44,6 +44,31 @@ Response (`201 Created`):
 }
 ```
 
+### Confirm Payment — `POST /v1/payments/{id}/confirm`
+
+Requests simulated authorization from `services/simulator` for a payment in status `created`. Does **not** change payment status synchronously; status transitions only when the simulator's signed callback arrives at `POST /internal/processor-events`.
+
+- **Required headers:** `Authorization: Bearer rk_test_xxx`, `Idempotency-Key`
+- **Optional JSON body:** `{ "testScenario": "success" | "insufficient_funds" | "bank_timeout" | "late_callback" | "duplicate_callback" | "out_of_order" | "random" }` (empty body or `{}` defaults to `"success"`; unknown fields or values return `400`).
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/v1/payments/5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11/confirm \
+  -H "Authorization: Bearer rk_test_xxx" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: confirm-order-1001" \
+  -d '{"testScenario":"success"}'
+```
+
+Response (`202 Accepted`):
+
+```json
+{
+  "paymentId": "5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11",
+  "status": "created",
+  "message": "authorization requested"
+}
+```
+
 ### Capture Payment — `POST /v1/payments/{id}/capture`
 
 Moves an `authorized` payment to `captured` by posting a single balanced `PAYMENT` journal to LedgerGuard `v1.0.1` (`Idempotency-Key` and `referenceId` set to `capture:<paymentId>`):
@@ -186,3 +211,4 @@ Response (`200 OK`):
 | `500` | `INTERNAL_ERROR` | Unexpected internal error (details omitted) |
 | `502` | `PAYMENT_LEDGER_REJECTED` | LedgerGuard rejected the request with a `4xx` response |
 | `503` | `PAYMENT_LEDGER_UNAVAILABLE` | LedgerGuard timed out, was unreachable, or returned `5xx` |
+| `503` | `PAYMENT_PROCESSOR_UNAVAILABLE` | Simulator timed out, was unreachable, or returned non-`200`/`202` |

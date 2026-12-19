@@ -9,6 +9,7 @@ public class PaymentsProperties {
     private int maxBodyBytes = 16_384;
     private int trustProxyHops = 0;
     private Ledger ledger = new Ledger();
+    private Simulator simulator = new Simulator();
     private RateLimit rateLimit = new RateLimit();
     private Idempotency idempotency = new Idempotency();
 
@@ -42,6 +43,14 @@ public class PaymentsProperties {
 
     public void setLedger(Ledger ledger) {
         this.ledger = ledger;
+    }
+
+    public Simulator getSimulator() {
+        return simulator;
+    }
+
+    public void setSimulator(Simulator simulator) {
+        this.simulator = simulator;
     }
 
     public RateLimit getRateLimit() {
@@ -105,6 +114,36 @@ public class PaymentsProperties {
 
         public void setBootstrapOnStartup(boolean bootstrapOnStartup) {
             this.bootstrapOnStartup = bootstrapOnStartup;
+        }
+    }
+
+    public static class Simulator {
+        private String baseUrl = "http://127.0.0.1:8082";
+        private int connectTimeoutMs = 2000;
+        private int readTimeoutMs = 5000;
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public int getConnectTimeoutMs() {
+            return connectTimeoutMs;
+        }
+
+        public void setConnectTimeoutMs(int connectTimeoutMs) {
+            this.connectTimeoutMs = connectTimeoutMs;
+        }
+
+        public int getReadTimeoutMs() {
+            return readTimeoutMs;
+        }
+
+        public void setReadTimeoutMs(int readTimeoutMs) {
+            this.readTimeoutMs = readTimeoutMs;
         }
     }
 

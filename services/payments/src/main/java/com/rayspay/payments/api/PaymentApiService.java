@@ -8,6 +8,7 @@ import com.rayspay.payments.domain.PaymentStatus;
 import com.rayspay.payments.ledger.FeeCalculator;
 import com.rayspay.payments.ledger.LedgerAccountManager;
 import com.rayspay.payments.ledger.LedgerClient;
+import com.rayspay.payments.simulator.SimulatorClient;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -45,6 +46,7 @@ public class PaymentApiService {
     private final PaymentStateMachine paymentStateMachine;
     private final LedgerAccountManager ledgerAccountManager;
     private final LedgerClient ledgerClient;
+    private final SimulatorClient simulatorClient;
     private final Clock clock = Clock.systemUTC();
 
     public PaymentApiService(
@@ -54,7 +56,8 @@ public class PaymentApiService {
             PaymentRepository paymentRepository,
             PaymentStateMachine paymentStateMachine,
             LedgerAccountManager ledgerAccountManager,
-            LedgerClient ledgerClient) {
+            LedgerClient ledgerClient,
+            SimulatorClient simulatorClient) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
         this.idempotencyHelper = idempotencyHelper;
@@ -62,6 +65,7 @@ public class PaymentApiService {
         this.paymentStateMachine = paymentStateMachine;
         this.ledgerAccountManager = ledgerAccountManager;
         this.ledgerClient = ledgerClient;
+        this.simulatorClient = simulatorClient;
     }
 
     @Transactional
@@ -138,6 +142,46 @@ public class PaymentApiService {
         idempotencyHelper.storeResponse(reservation.keyRowId(), HttpStatus.CREATED.value(), responseJson);
 
         return new CreatePaymentResult(HttpStatus.CREATED.value(), responseJson, false);
+    }
+
+    @Transactional
+    public CreatePaymentResult confirmPayment(
+            UUID merchantId,
+            UUID paymentId,
+            String idempotencyKey,
+            String scenario,
+            String requestId) {
+        Instant now = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("method", "POST");
+        canonical.put("path", "/v1/payments/" + paymentId + "/confirm");
+        canonical.put("testScenario", scenario);
+        String requestHash = idempotencyHelper.hashCanonical(canonical);
+
+        IdempotencyHelper.Reservation reservation =
+                idempotencyHelper.reserveOrReplay(merchantId, idempotencyKey, requestHash, now);
+        if (reservation.isReplay()) {
+            return new CreatePaymentResult(
+                    reservation.replay().status(), reservation.replay().bodyJson(), true);
+        }
+
+        PaymentEntity payment = lockMerchantPaymentOr404(merchantId, paymentId);
+        if (payment.getStatus() != PaymentStatus.CREATED) {
+            throw new ApiException(HttpStatus.CONFLICT, "INVALID_PAYMENT_STATE",
+                    "Only created payments can be confirmed");
+        }
+
+        simulatorClient.requestAuthorization(paymentId, payment.getAmountPaise(), scenario, requestId);
+
+        ConfirmResponse response = new ConfirmResponse(
+                paymentId,
+                PaymentStatus.CREATED.dbValue(),
+                "authorization requested"
+        );
+        String responseJson = objectMapper.writeValueAsString(response);
+        idempotencyHelper.storeResponse(reservation.keyRowId(), HttpStatus.ACCEPTED.value(), responseJson);
+
+        return new CreatePaymentResult(HttpStatus.ACCEPTED.value(), responseJson, false);
     }
 
     @Transactional
