@@ -178,7 +178,8 @@ async function main() {
   }
   const merchantId = merchantRes.json.merchantId;
   const apiKey = merchantRes.json.apiKey;
-  console.log(`1. Created test merchant ${merchantId} (key prefix: ${apiKey.slice(0, 12)}...)`);
+  const displayPrefix = String(merchantRes.json.keyPrefix ?? "rk_test_").slice(0, 12);
+  console.log(`1. Created test merchant ${merchantId} (key prefix: ${displayPrefix}...)`);
 
   // 2. Create a payment for Rs 100.00 (10000 paise)
   const amountPaise = 10_000;
