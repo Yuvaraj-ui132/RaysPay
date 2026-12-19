@@ -60,6 +60,7 @@ export function loadConfig(env = process.env) {
     weights,
     maxBodyBytes: 16 * 1024,
     maxClockSkewSeconds: 300,
+    rateLimitPerMinute: parsePositiveInt(env, "SIMULATOR_RATE_LIMIT_PER_MINUTE", 600),
     maxDeliveryAttempts: parsePositiveInt(env, "SIMULATOR_MAX_DELIVERY_ATTEMPTS", 6),
     baseBackoffMs: parsePositiveInt(env, "SIMULATOR_BASE_BACKOFF_MS", 200),
     deliveryTimeoutMs: parsePositiveInt(env, "SIMULATOR_DELIVERY_TIMEOUT_MS", 5_000)

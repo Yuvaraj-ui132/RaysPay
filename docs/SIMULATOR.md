@@ -7,6 +7,7 @@ Node 20 / Express 5 (ESM) service on the internal Docker Compose network (not pu
 ## Dependencies
 
 - **`express` (runtime):** HTTP server and routing, matching `services/gateway`'s Express 5 stack.
+- **`express-rate-limit` (runtime):** Bounded per-IP rate limiting on `POST /v1/authorize` (`SIMULATOR_RATE_LIMIT_PER_MINUTE`, default `600`).
 - **`vitest` (dev):** Unit test runner with fake timers for scenario delay and retry verification.
 
 ## Endpoints

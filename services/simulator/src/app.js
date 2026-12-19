@@ -1,4 +1,5 @@
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import { deliverProcessorEvent } from "./delivery.js";
 import { ALLOWED_SCENARIOS, buildScenarioPlan, resolveScenario } from "./scenarios.js";
 import { CANONICAL_UUID, containsCardData, isTimestampFresh, verifyHmacSignature } from "./security.js";
@@ -6,14 +7,53 @@ import { CANONICAL_UUID, containsCardData, isTimestampFresh, verifyHmacSignature
 const ALLOWED_FIELDS = new Set(["paymentId", "amountPaise", "scenario"]);
 
 function hasDuplicateJsonKeys(rawText) {
-  const keyRegex = /"([^"\\]*(?:\\.[^"\\]*)*)"\s*:/g;
   const seen = new Set();
-  let match;
-  while ((match = keyRegex.exec(rawText)) !== null) {
-    if (seen.has(match[1])) {
-      return true;
+  let i = 0;
+  let depth = 0;
+  const len = rawText.length;
+
+  while (i < len) {
+    const ch = rawText[i];
+    if (ch === "{") {
+      depth++;
+      i++;
+      continue;
     }
-    seen.add(match[1]);
+    if (ch === "}") {
+      depth--;
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      const start = i + 1;
+      i++;
+      while (i < len) {
+        if (rawText[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (rawText[i] === '"') {
+          break;
+        }
+        i++;
+      }
+      const str = rawText.slice(start, i);
+      i++; // skip closing quote
+      if (depth === 1) {
+        let j = i;
+        while (j < len && (rawText[j] === " " || rawText[j] === "\t" || rawText[j] === "\n" || rawText[j] === "\r")) {
+          j++;
+        }
+        if (rawText[j] === ":") {
+          if (seen.has(str)) {
+            return true;
+          }
+          seen.add(str);
+        }
+      }
+      continue;
+    }
+    i++;
   }
   return false;
 }
@@ -36,8 +76,17 @@ export function createApp(config, deps = {}) {
     res.status(200).json({ status: "UP", service: "rayspay-simulator" });
   });
 
+  const authorizeLimiter = rateLimit({
+    windowMs: 60_000,
+    max: config.rateLimitPerMinute ?? 600,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (_req, res) => sendError(res, 429, "RATE_LIMIT_EXCEEDED", "Too many requests")
+  });
+
   app.post(
     "/v1/authorize",
+    authorizeLimiter,
     express.raw({ type: () => true, limit: config.maxBodyBytes }),
     (req, res) => {
       const timestamp = req.get("X-Rayspay-Timestamp");

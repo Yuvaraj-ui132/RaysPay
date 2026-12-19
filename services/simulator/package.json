@@ -13,7 +13,8 @@
     "audit:prod": "npm audit --omit=dev --audit-level=high"
   },
   "dependencies": {
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.7.6"
   },
   "devDependencies": {
     "vitest": "^3.2.4"
