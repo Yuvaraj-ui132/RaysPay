@@ -27,6 +27,10 @@ $paymentsProcessorSecret = New-RandomHex 32
 while ($paymentsProcessorSecret -eq $jwtSecret -or $paymentsProcessorSecret -eq $auditSecret) {
     $paymentsProcessorSecret = New-RandomHex 32
 }
+$simulatorSharedSecret = New-RandomHex 32
+while ($simulatorSharedSecret -eq $jwtSecret -or $simulatorSharedSecret -eq $auditSecret -or $simulatorSharedSecret -eq $paymentsProcessorSecret) {
+    $simulatorSharedSecret = New-RandomHex 32
+}
 
 $content = @"
 RAYSPAY_MODE=test
@@ -49,6 +53,9 @@ PAYMENTS_DB_PASSWORD=$paymentsDbPassword
 PAYMENTS_ADMIN_TOKEN=$paymentsAdminToken
 PAYMENTS_PROCESSOR_SECRET=$paymentsProcessorSecret
 LEDGER_JWT_ISSUER=ledgerguard
+
+SIMULATOR_SHARED_SECRET=$simulatorSharedSecret
+SIMULATOR_SEED=rayspay-default-seed
 "@
 
 # Write LF-normalized UTF-8 without BOM so Docker Compose parses cleanly

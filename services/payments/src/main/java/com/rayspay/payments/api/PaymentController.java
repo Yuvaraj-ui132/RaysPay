@@ -4,6 +4,7 @@ import com.rayspay.payments.auth.MerchantApiKeyFilter;
 import com.rayspay.payments.common.ApiException;
 import com.rayspay.payments.common.PaymentsProperties;
 import com.rayspay.payments.common.RealCardDataGuard;
+import com.rayspay.payments.common.RequestIdFilter;
 import com.rayspay.payments.domain.PaymentStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
@@ -37,6 +38,11 @@ public class PaymentController {
 
     private static final Pattern SAFE_IDENTIFIER = Pattern.compile("^[A-Za-z0-9_.:-]{1,128}$");
     private static final Set<String> ALLOWED_CREATE_FIELDS = Set.of("amountPaise", "currency", "merchantReference");
+    private static final Set<String> ALLOWED_CONFIRM_FIELDS = Set.of("testScenario");
+    private static final Set<String> ALLOWED_SCENARIOS = Set.of(
+            "success", "insufficient_funds", "bank_timeout",
+            "late_callback", "duplicate_callback", "out_of_order", "random");
+    private static final String DEFAULT_SCENARIO = "success";
     private static final String DEFAULT_CURRENCY = "INR";
     private static final int DEFAULT_LIMIT = 20;
     private static final int MAX_LIMIT = 100;
@@ -87,6 +93,18 @@ public class PaymentController {
         return builder.body(result.bodyJson());
     }
 
+    @PostMapping(value = "/{id}/confirm", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<String> confirmPayment(@PathVariable UUID id, HttpServletRequest request) throws IOException {
+        UUID merchantId = requireMerchantId(request);
+        String idempotencyKey = validateIdempotencyKey(request.getHeader(IDEMPOTENCY_KEY_HEADER));
+        String scenario = parseOptionalConfirmScenario(request);
+        String requestId = RequestIdFilter.resolveRequestId(request);
+
+        PaymentApiService.CreatePaymentResult result =
+                paymentApiService.confirmPayment(merchantId, id, idempotencyKey, scenario, requestId);
+        return toJsonResponse(result);
+    }
+
     @PostMapping(value = "/{id}/capture", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<String> capturePayment(@PathVariable UUID id, HttpServletRequest request) throws IOException {
         UUID merchantId = requireMerchantId(request);
@@ -135,6 +153,44 @@ public class PaymentController {
             builder.header(IDEMPOTENT_REPLAYED_HEADER, "true");
         }
         return builder.body(result.bodyJson());
+    }
+
+    private String parseOptionalConfirmScenario(HttpServletRequest request) throws IOException {
+        byte[] rawBody = request.getInputStream().readNBytes(maxBodyBytes + 1);
+        if (rawBody.length > maxBodyBytes) {
+            throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE",
+                    "Request body exceeds " + maxBodyBytes + " bytes limit");
+        }
+        if (rawBody.length == 0) {
+            return DEFAULT_SCENARIO;
+        }
+        String trimmed = new String(rawBody, java.nio.charset.StandardCharsets.UTF_8).trim();
+        if (trimmed.isEmpty()) {
+            return DEFAULT_SCENARIO;
+        }
+        requireJsonContentType(request);
+        JsonNode root = parseStrictJsonObject(rawBody);
+        RealCardDataGuard.assertNoCardData(root);
+        for (Map.Entry<String, JsonNode> entry : root.properties()) {
+            if (!ALLOWED_CONFIRM_FIELDS.contains(entry.getKey())) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                        "Unknown field in request body");
+            }
+        }
+        JsonNode scenarioNode = root.get("testScenario");
+        if (scenarioNode == null || scenarioNode.isNull()) {
+            return DEFAULT_SCENARIO;
+        }
+        if (!scenarioNode.isString()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                    "testScenario must be a string");
+        }
+        String scenario = scenarioNode.asString().trim();
+        if (!ALLOWED_SCENARIOS.contains(scenario)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                    "Unknown testScenario value");
+        }
+        return scenario;
     }
 
     private void validateEmptyOrEmptyObjectBody(HttpServletRequest request) throws IOException {

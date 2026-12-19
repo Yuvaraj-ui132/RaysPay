@@ -88,9 +88,11 @@ Errors use one JSON shape: `code`, `message`, `requestId`. No stack traces or in
 
 ## 7. Simulator
 
-- Scenarios: success, insufficient funds, bank timeout, duplicate request, late webhook, out-of-order webhook.
-- Controls: payments per second, success and failure mix, and a fixed random seed so a failing run can be replayed exactly.
-- It only ever uses fake test data and refuses any input that looks like a real card number.
+- Scenarios: `success`, `insufficient_funds`, `bank_timeout`, `late_callback`, `duplicate_callback`, `out_of_order`, and seeded `random` (pure function of `(SIMULATOR_SEED, paymentId)` with default weights `85/8/4/3`).
+- Controls: configurable delays and weights via env vars and a fixed `SIMULATOR_SEED` so runs are reproducible.
+- `services/payments` calls `POST /v1/authorize` signed with `SIMULATOR_SHARED_SECRET` (`HMAC-SHA256("<timestamp>.<requestId>.<rawBody>")`). The simulator delivers callbacks to `POST /internal/processor-events` signed with `PAYMENTS_PROCESSOR_SECRET` using deterministic `eventId`s and exponential backoff retries (max 6 on network errors/`429`/`5xx`, permanent drop on other `4xx`).
+- Pending callbacks are kept in memory (lost on simulator restart; a payments-side stale-`created` sweeper is planned later).
+- The simulator port is internal-only in Docker Compose. It only uses fake test data and rejects Luhn-valid 13–19 digit strings. See [docs/SIMULATOR.md](./SIMULATOR.md).
 
 ## 8. Security rules
 

@@ -199,6 +199,7 @@ class LedgerMoneyFlowIT {
         registry.add("spring.datasource.password", PAYMENTS_PG::getPassword);
         registry.add("payments.admin-token", () -> TEST_ADMIN_TOKEN);
         registry.add("payments.processor-secret", () -> TEST_PROCESSOR_SECRET);
+        registry.add("payments.simulator.shared-secret", () -> "it-simulator-hmac-secret-at-least-32-bytes!");
         registry.add("payments.ledger.base-url", () -> proxyBaseUrl);
         registry.add("payments.ledger.jwt-secret", () -> TEST_LEDGER_JWT_SECRET);
         registry.add("payments.ledger.jwt-issuer", () -> "ledgerguard");

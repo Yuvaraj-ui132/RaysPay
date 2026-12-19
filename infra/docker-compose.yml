@@ -51,6 +51,30 @@ services:
       retries: 12
       start_period: 30s
 
+  simulator:
+    build:
+      context: ../services/simulator
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 8082
+      PAYMENTS_BASE_URL: http://payments:8080
+      PAYMENTS_PROCESSOR_SECRET: ${PAYMENTS_PROCESSOR_SECRET}
+      SIMULATOR_SHARED_SECRET: ${SIMULATOR_SHARED_SECRET}
+      SIMULATOR_SEED: ${SIMULATOR_SEED:-rayspay-default-seed}
+      SIMULATOR_DELAY_SUCCESS_MS: ${SIMULATOR_DELAY_SUCCESS_MS:-300}
+      SIMULATOR_DELAY_INSUFFICIENT_FUNDS_MS: ${SIMULATOR_DELAY_INSUFFICIENT_FUNDS_MS:-300}
+      SIMULATOR_DELAY_BANK_TIMEOUT_MS: ${SIMULATOR_DELAY_BANK_TIMEOUT_MS:-30000}
+      SIMULATOR_DELAY_LATE_CALLBACK_MS: ${SIMULATOR_DELAY_LATE_CALLBACK_MS:-8000}
+      SIMULATOR_DELAY_DUPLICATE_GAP_MS: ${SIMULATOR_DELAY_DUPLICATE_GAP_MS:-200}
+      SIMULATOR_DELAY_OUT_OF_ORDER_GAP_MS: ${SIMULATOR_DELAY_OUT_OF_ORDER_GAP_MS:-250}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8082/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
   payments:
     build:
       context: ../services/payments
@@ -61,6 +85,8 @@ services:
         condition: service_healthy
       ledger:
         condition: service_healthy
+      simulator:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${PAYMENTS_PORT:-8080}:8080"
     environment:
@@ -70,6 +96,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${PAYMENTS_DB_PASSWORD}
       PAYMENTS_ADMIN_TOKEN: ${PAYMENTS_ADMIN_TOKEN}
       PAYMENTS_PROCESSOR_SECRET: ${PAYMENTS_PROCESSOR_SECRET}
+      SIMULATOR_BASE_URL: http://simulator:8082
+      SIMULATOR_SHARED_SECRET: ${SIMULATOR_SHARED_SECRET}
       LEDGER_BASE_URL: http://ledger:8080
       LEDGER_JWT_SECRET: ${JWT_SECRET}
       LEDGER_JWT_ISSUER: ${LEDGERGUARD_SECURITY_JWT_ISSUER:-ledgerguard}

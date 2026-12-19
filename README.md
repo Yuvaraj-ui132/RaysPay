@@ -19,6 +19,56 @@ Rayspay combines double-entry ledger accounting and reliable webhook infrastruct
 6. **Documentation (`docs`)**: Architecture specifications and operational runbooks — see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 7. **v1 Design (`docs/DESIGN.md`)**: Detailed v1 system design, money rules, API contract, and build order — see [docs/DESIGN.md](./docs/DESIGN.md).
 
+## Try It
+
+Start PostgreSQL, LedgerGuard `v1.0.1`, the simulator, and the payments service (test mode only, fake money only):
+
+```bash
+# 1. Generate local .env with random dev secrets (Linux/macOS; on Windows run ./scripts/gen-dev-secrets.ps1)
+bash scripts/gen-dev-secrets.sh
+
+# 2. Start the stack
+docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
+
+# 3. Bootstrap a test merchant (copy the printed apiKey once)
+ADMIN_TOKEN="$(grep '^PAYMENTS_ADMIN_TOKEN=' .env | cut -d= -f2-)"
+curl -sS -X POST http://127.0.0.1:8080/internal/merchants \
+  -H "X-Admin-Token: ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Demo Merchant"}'
+
+# 4. Create -> confirm -> capture -> refund a fake payment (replace placeholders)
+API_KEY="rk_test_xxx"
+PAYMENT_ID="replace-with-payment-id"
+
+curl -sS -X POST http://127.0.0.1:8080/v1/payments \
+  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: demo-create-1" \
+  -d '{"amountPaise":10000,"currency":"INR","merchantReference":"demo-1"}'
+
+curl -sS -X POST "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}/confirm" \
+  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: demo-confirm-1" \
+  -d '{"testScenario":"success"}'
+
+# Wait ~1 s for the simulator callback to mark the payment "authorized", then:
+curl -sS "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}" \
+  -H "Authorization: Bearer ${API_KEY}"
+
+curl -sS -X POST "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}/capture" \
+  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Idempotency-Key: demo-capture-1"
+
+curl -sS -X POST "http://127.0.0.1:8080/v1/payments/${PAYMENT_ID}/refunds" \
+  -H "Authorization: Bearer ${API_KEY}" \
+  -H "Idempotency-Key: demo-refund-1"
+
+# 5. Clean up
+docker compose --env-file .env -f infra/docker-compose.yml down -v
+```
+
 ## Related Projects
 
 - [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard) — Java 21, Spring Boot, PostgreSQL ledger foundation
