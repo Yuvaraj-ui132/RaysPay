@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App.jsx";
 import {
   canCapturePayment,
   canRefundPayment,
+  computeKpis,
+  deriveVerificationSteps,
+  filterPaymentsByStatus,
   formatRupeesFromPaise,
   getStatusBadge
 } from "../src/paymentUi.js";
@@ -49,6 +52,105 @@ describe("paymentUi status badge and action rules", () => {
   });
 });
 
+describe("KPI math and status filtering", () => {
+  it("handles zero payments without dividing by zero", () => {
+    expect(computeKpis([])).toEqual({
+      totalPayments: 0,
+      capturedCount: 0,
+      failedCount: 0,
+      capturedVolumePaise: 0,
+      feesCollectedPaise: 0,
+      successRatePct: null
+    });
+  });
+
+  it("computes real volume, fees, and success rate from captured and failed payments", () => {
+    const kpis = computeKpis([
+      { id: "1", status: "captured", amountPaise: 10_000 },
+      { id: "2", status: "captured", amountPaise: 5_000 },
+      { id: "3", status: "failed", amountPaise: 2_000 },
+      { id: "4", status: "created", amountPaise: 1_000 },
+      { id: "5", status: "authorized", amountPaise: 3_000 }
+    ]);
+    expect(kpis.totalPayments).toBe(5);
+    expect(kpis.capturedCount).toBe(2);
+    expect(kpis.failedCount).toBe(1);
+    expect(kpis.capturedVolumePaise).toBe(15_000);
+    expect(kpis.feesCollectedPaise).toBe(300);
+    expect(kpis.successRatePct).toBe(66.7);
+  });
+
+  it("filters payments by status cleanly", () => {
+    const list = [
+      { id: "1", status: "created" },
+      { id: "2", status: "captured" },
+      { id: "3", status: "failed" }
+    ];
+    expect(filterPaymentsByStatus(list, "all")).toHaveLength(3);
+    expect(filterPaymentsByStatus(list, "captured").map((p) => p.id)).toEqual(["2"]);
+    expect(filterPaymentsByStatus(list, "refunded")).toHaveLength(0);
+  });
+});
+
+describe("verification stepper derivation", () => {
+  const pid = "11111111-1111-4111-8111-111111111111";
+
+  it("derives all statuses including failed and refunded without inventing timestamps", () => {
+    const createdSteps = deriveVerificationSteps({ id: pid, status: "created", amountPaise: 10_000, createdAt: "2026-12-20T10:00:00Z" }, []);
+    expect(createdSteps.find((s) => s.key === "created").state).toBe("done");
+    expect(createdSteps.find((s) => s.key === "sent_to_simulator").state).toBe("in_progress");
+    expect(createdSteps.find((s) => s.key === "sent_to_simulator").timestamp).toBeNull();
+    expect(createdSteps.find((s) => s.key === "captured").state).toBe("not_reached");
+    expect(createdSteps.find((s) => s.key === "ledger_posted").state).toBe("not_reached");
+
+    const authSteps = deriveVerificationSteps({ id: pid, status: "authorized", amountPaise: 10_000, createdAt: "t0" }, []);
+    expect(authSteps.find((s) => s.key === "bank_response").state).toBe("done");
+    expect(authSteps.find((s) => s.key === "captured").state).toBe("in_progress");
+    expect(authSteps.find((s) => s.key === "bank_response").timestamp).toBeNull();
+
+    const failedSteps = deriveVerificationSteps(
+      { id: pid, status: "failed", amountPaise: 10_000, createdAt: "t0" },
+      [{ eventId: "w1", eventType: "payment.failed", paymentId: pid, signatureVerified: true, receivedAt: "t1" }]
+    );
+    expect(failedSteps.find((s) => s.key === "bank_response").state).toBe("failed");
+    expect(failedSteps.find((s) => s.key === "bank_response").timestamp).toBe("t1");
+    expect(failedSteps.find((s) => s.key === "ledger_posted").state).toBe("not_reached");
+    expect(failedSteps.find((s) => s.key === "refunded").state).toBe("not_reached");
+
+    const capSteps = deriveVerificationSteps(
+      { id: pid, status: "captured", amountPaise: 10_000, createdAt: "t0" },
+      [
+        { eventId: "w1", eventType: "payment.created", paymentId: pid, signatureVerified: true, receivedAt: "t1" },
+        { eventId: "w2", eventType: "payment.authorized", paymentId: pid, signatureVerified: true, receivedAt: "t2" },
+        { eventId: "w3", eventType: "payment.captured", paymentId: pid, signatureVerified: true, receivedAt: "t3" }
+      ]
+    );
+    expect(capSteps.find((s) => s.key === "captured").state).toBe("done");
+    expect(capSteps.find((s) => s.key === "ledger_posted").state).toBe("done");
+    expect(capSteps.find((s) => s.key === "webhooks_verified").state).toBe("done");
+    expect(capSteps.find((s) => s.key === "webhooks_verified").detail).toContain("signature verified");
+    expect(capSteps.find((s) => s.key === "refunded").state).toBe("not_reached");
+
+    const refSteps = deriveVerificationSteps(
+      { id: pid, status: "refunded", amountPaise: 10_000, createdAt: "t0" },
+      [
+        { eventId: "w1", eventType: "payment.created", paymentId: pid, signatureVerified: true, receivedAt: "t1" },
+        { eventId: "w2", eventType: "payment.authorized", paymentId: pid, signatureVerified: true, receivedAt: "t2" },
+        { eventId: "w3", eventType: "payment.captured", paymentId: pid, signatureVerified: true, receivedAt: "t3" },
+        { eventId: "w4", eventType: "payment.refunded", paymentId: pid, signatureVerified: true, receivedAt: "t4" }
+      ]
+    );
+    expect(refSteps.find((s) => s.key === "refunded").state).toBe("done");
+    expect(refSteps.find((s) => s.key === "refunded").timestamp).toBe("t4");
+
+    const invalidSigSteps = deriveVerificationSteps(
+      { id: pid, status: "captured", amountPaise: 10_000, createdAt: "t0" },
+      [{ eventId: "w1", eventType: "payment.captured", paymentId: pid, signatureVerified: false, receivedAt: "t1" }]
+    );
+    expect(invalidSigSteps.find((s) => s.key === "webhooks_verified").state).toBe("failed");
+  });
+});
+
 describe("App component", () => {
   afterEach(() => {
     cleanup();
@@ -56,15 +158,28 @@ describe("App component", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows TEST MODE banner and enables buttons only for valid statuses", () => {
+  it("shows TEST MODE banner, fake payment method options, and zero inline styles", () => {
     vi.stubGlobal("EventSource", MockEventSource);
-    render(<App />);
+    const { container } = render(<App />);
 
     expect(screen.getByText("TEST MODE — fake money. No real cards, no real payments.")).toBeTruthy();
     const es = MockEventSource.instances[0];
     expect(es).toBeTruthy();
 
-    // Verify all 7 scenarios exist in the dropdown
+    // Emit a live payment so table and drawer render
+    act(() => {
+      es.emit("payment_status", {
+        id: "22222222-2222-4222-8222-222222222222",
+        status: "authorized",
+        amountPaise: 10_000,
+        currency: "INR",
+        createdAt: "2026-12-20T10:00:00.000Z"
+      });
+      es.emit("balances", { clearingPaise: 0, merchantPaise: 0, feesPaise: 0 });
+    });
+
+    // Open New payment modal and verify scenarios + no card inputs
+    fireEvent.click(screen.getByRole("button", { name: /New payment/i }));
     const options = Array.from(screen.getByLabelText("Simulator scenario").querySelectorAll("option")).map(
       (o) => o.value
     );
@@ -77,5 +192,17 @@ describe("App component", () => {
       "out_of_order",
       "random"
     ]);
+    expect(screen.getByText("Test Card (simulator)")).toBeTruthy();
+    expect(screen.getByText("Test UPI (simulator)")).toBeTruthy();
+    expect(container.querySelectorAll("[style]").length).toBe(0);
+    expect(document.querySelectorAll("style").length).toBe(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close new payment dialog" }));
+
+    // Open verification drawer by clicking the payment row
+    fireEvent.click(screen.getByText("Rs 100.00"));
+    expect(screen.getByText("End-to-End Verification")).toBeTruthy();
+    expect(container.querySelectorAll("[style]").length).toBe(0);
+    expect(document.querySelectorAll("style").length).toBe(0);
   });
 });
