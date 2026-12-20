@@ -203,6 +203,36 @@ services:
       retries: 12
       start_period: 30s
 
+  dashboard:
+    build:
+      context: ../services/dashboard
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      payments:
+        condition: service_healthy
+      merchant-receiver:
+        condition: service_healthy
+      ledger:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-3001}:3001"
+    environment:
+      PORT: 3001
+      PAYMENTS_BASE_URL: http://payments:8080
+      LEDGER_BASE_URL: http://ledger:8080
+      RECEIVER_BASE_URL: http://merchant-receiver:4001
+      DASHBOARD_WEBHOOK_URL: http://merchant-receiver:4001/webhooks
+      PAYMENTS_ADMIN_TOKEN: ${PAYMENTS_ADMIN_TOKEN}
+      LEDGER_JWT_SECRET: ${JWT_SECRET}
+      LEDGER_JWT_ISSUER: ${LEDGERGUARD_SECURITY_JWT_ISSUER:-ledgerguard}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
 volumes:
   rayspay_ledger_pgdata:
   rayspay_hookmend_mongodata:
