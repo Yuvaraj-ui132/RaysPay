@@ -69,6 +69,10 @@ docker compose --env-file .env -f infra/docker-compose.yml down -v
 
 For manual `curl` steps, see [Manual curl walkthrough (bash)](./docs/API.md#manual-curl-walkthrough-bash).
 
+## Live Dashboard
+
+Once the Compose stack is running, open `http://127.0.0.1:3001` in a browser to create fake payments, pick simulator scenarios, capture/refund, and watch live status updates, LedgerGuard balances, and verified webhooks. See [docs/DASHBOARD.md](./docs/DASHBOARD.md) for the security model and known limits.
+
 ## Related Projects
 
 - [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard) — Java 21, Spring Boot, PostgreSQL ledger foundation

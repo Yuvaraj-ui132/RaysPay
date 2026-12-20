@@ -35,6 +35,7 @@ docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
   - **Important:** `docker-entrypoint-initdb.d` scripts run **only when the Postgres data volume is empty**. If you already have an existing volume from an earlier run, recreate it with `docker compose --env-file .env -f infra/docker-compose.yml down -v` before starting again. In production, LedgerGuard and `services/payments` run against separate database instances.
 - LedgerGuard (`ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1`) listens on `http://127.0.0.1:8081` only (`LEDGER_PORT`), with Kafka, AI triage, and `/api/v1/dev/token` disabled. `v1.0.1` fixed the `v1.0.0` Metaspace startup issue (default `-XX:MaxMetaspaceSize=192m`), so no `JAVA_OPTS` override is needed.
 - `services/payments` listens on `http://127.0.0.1:8080` only (`PAYMENTS_PORT`).
+- `services/dashboard` listens on `http://127.0.0.1:3001` only (`DASHBOARD_PORT`). See [docs/DASHBOARD.md](./DASHBOARD.md).
 
 ## 3. Run the contract smoke test
 

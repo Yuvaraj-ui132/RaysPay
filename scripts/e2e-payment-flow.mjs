@@ -366,6 +366,51 @@ async function main() {
   );
   assert.equal(publishedStatus, "PUBLISHED", `expected outbox PUBLISHED after hookmend recovery, got ${publishedStatus}`);
   console.log("PASS: hookmend downtime held outbox PENDING and delivered after recovery");
+
+  // 11. Dashboard health + live SSE payment_status event after POST /api/payments
+  const DASHBOARD_URL = `http://127.0.0.1:${env.DASHBOARD_PORT || 3001}`;
+  const dashHealth = await httpJson(`${DASHBOARD_URL}/health`);
+  assert.equal(dashHealth.status, 200, `dashboard /health expected 200 got ${dashHealth.status}`);
+
+  const sseController = new AbortController();
+  const sseRes = await fetch(`${DASHBOARD_URL}/api/stream`, { signal: sseController.signal });
+  assert.equal(sseRes.status, 200, `dashboard /api/stream expected 200 got ${sseRes.status}`);
+
+  const decoder = new TextDecoder();
+  let sseText = "";
+  let dashPaymentId = null;
+  let sawPaymentStatus = false;
+  const sseTimeout = setTimeout(() => sseController.abort(), 15_000);
+  const consumePromise = (async () => {
+    try {
+      for await (const chunk of sseRes.body) {
+        sseText += decoder.decode(chunk, { stream: true });
+        if (dashPaymentId && sseText.includes("event: payment_status") && sseText.includes(dashPaymentId)) {
+          sawPaymentStatus = true;
+          sseController.abort();
+        }
+      }
+    } catch {
+      // expected on abort
+    }
+  })();
+
+  const dashCreate = await httpJson(`${DASHBOARD_URL}/api/payments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ amountRupees: 42, scenario: "success" })
+  });
+  assert.equal(dashCreate.status, 201, `dashboard POST /api/payments expected 201 got ${dashCreate.status}`);
+  dashPaymentId = dashCreate.json.id;
+
+  if (sseText.includes("event: payment_status") && sseText.includes(dashPaymentId)) {
+    sawPaymentStatus = true;
+    sseController.abort();
+  }
+  await consumePromise;
+  clearTimeout(sseTimeout);
+  assert.ok(sawPaymentStatus, `dashboard SSE did not emit payment_status for ${dashPaymentId}`);
+  console.log("PASS: dashboard healthy and /api/stream emitted payment_status for created payment");
 }
 
 main().catch((err) => {
