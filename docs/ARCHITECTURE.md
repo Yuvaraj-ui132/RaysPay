@@ -4,14 +4,16 @@
 
 See [docs/DESIGN.md](./DESIGN.md) for the full v1 system design, money rules, API contract, and build order.
 
-## Planned Components
+## Components
 
-| Component | Path | Planned Stack | Responsibility |
+| Component | Path | Stack | Responsibility |
 | --- | --- | --- | --- |
-| **Ledger Service** | `services/ledger` | Java 21, Spring Boot, PostgreSQL | Double-entry accounting, immutable ledger entries, payment state persistence (built on [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard)). |
-| **Gateway Service** | `services/gateway` | Node 20, Express 5, MongoDB, Redis | Public test API, request validation, idempotency caching, and reliable webhook delivery (built on [hookmend](https://github.com/Yuvaraj-ui132/hookmend)). |
-| **Payment Simulator** | `services/simulator` | Simulated processor | Synthetic authorization, capture, failure, and refund responses with configurable test scenarios. |
-| **Dashboard** | `dashboard` | React, Vite | Developer console for inspecting test payments, ledger balances, and webhook logs. |
+| **Ledger Service** | Docker image `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1` | Java 21, Spring Boot, PostgreSQL | Double-entry accounting, accounts, balanced journals, and two-step reversals (built on [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard)). |
+| **Payments Service** | `services/payments` | Java 21, Spring Boot, PostgreSQL, Flyway | Public `/v1` API, API keys, payment state machine, idempotency, LedgerGuard client, and transactional outbox relay. |
+| **Webhook Gateway** | Docker image `ghcr.io/yuvaraj-ui132/hookmend:v1.0.0` | Node 20, Express 5, MongoDB 7 (`rs0`), Redis 7 | Receives outbox events, signs webhooks, deduplicates deliveries, and retries merchants (built on [hookmend](https://github.com/Yuvaraj-ui132/hookmend)). |
+| **Payment Simulator** | `services/simulator` | Node 20, Express 5 | Synthetic bank authorization callbacks with configurable scenarios and delays. |
+| **Merchant Receiver** | `services/merchant-receiver` | Node 20 (`node:http`) | Demo merchant endpoint that verifies `hookmend` HMAC signatures and stores recent events in memory. |
+| **Dashboard** | `services/dashboard` | Node 20, Express 5, React 18, Vite | Live demo console using Server-Sent Events to display payments, LedgerGuard balances, and webhooks. |
 
 ## Payment States
 
