@@ -74,6 +74,9 @@ class PaymentApiIT {
         registry.add("payments.admin-token", () -> TEST_ADMIN_TOKEN);
         registry.add("payments.processor-secret", () -> "test-suite-processor-secret-at-least-32-bytes!");
         registry.add("payments.simulator.shared-secret", () -> "test-suite-simulator-secret-at-least-32-bytes!");
+        registry.add("payments.hookmend.admin-token", () -> "test-suite-hookmend-admin-token-32-chars!!");
+        registry.add("payments.hookmend.ingest-secret", () -> "test-suite-hookmend-ingest-secret-32-bytes!");
+        registry.add("payments.outbox-relay.enabled", () -> false);
         registry.add("payments.ledger.jwt-secret", () -> "test-suite-ledger-jwt-secret-at-least-32-bytes!");
         registry.add("payments.ledger.bootstrap-on-startup", () -> false);
         registry.add("payments.max-amount-paise", () -> MAX_AMOUNT);

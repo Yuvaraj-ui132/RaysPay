@@ -200,6 +200,9 @@ class LedgerMoneyFlowIT {
         registry.add("payments.admin-token", () -> TEST_ADMIN_TOKEN);
         registry.add("payments.processor-secret", () -> TEST_PROCESSOR_SECRET);
         registry.add("payments.simulator.shared-secret", () -> "it-simulator-hmac-secret-at-least-32-bytes!");
+        registry.add("payments.hookmend.admin-token", () -> "it-hookmend-admin-token-at-least-32-chars!!");
+        registry.add("payments.hookmend.ingest-secret", () -> "it-hookmend-ingest-secret-at-least-32-bytes");
+        registry.add("payments.outbox-relay.enabled", () -> false);
         registry.add("payments.ledger.base-url", () -> proxyBaseUrl);
         registry.add("payments.ledger.jwt-secret", () -> TEST_LEDGER_JWT_SECRET);
         registry.add("payments.ledger.jwt-issuer", () -> "ledgerguard");

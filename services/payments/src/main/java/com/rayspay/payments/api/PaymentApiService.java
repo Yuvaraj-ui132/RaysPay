@@ -127,6 +127,7 @@ public class PaymentApiService {
         outboxPayload.put("amountPaise", input.amountPaise());
         outboxPayload.put("currency", input.currency());
         outboxPayload.put("status", PaymentStatus.CREATED.dbValue());
+        outboxPayload.put("occurredAt", now);
         outboxPayload.put("createdAt", now);
         insertOutboxEvent(eventId, paymentId, "payment.created", outboxPayload, now);
 
@@ -238,6 +239,7 @@ public class PaymentApiService {
         outboxPayload.put("currency", payment.getCurrency().trim());
         outboxPayload.put("status", PaymentStatus.CAPTURED.dbValue());
         outboxPayload.put("ledgerCaptureJournalId", captureJournalId);
+        outboxPayload.put("occurredAt", payment.getUpdatedAt());
         outboxPayload.put("createdAt", payment.getUpdatedAt());
         insertOutboxEvent(eventId, paymentId, "payment.captured", outboxPayload, payment.getUpdatedAt());
 
@@ -302,6 +304,7 @@ public class PaymentApiService {
         outboxPayload.put("status", PaymentStatus.REFUNDED.dbValue());
         outboxPayload.put("ledgerCaptureJournalId", captureJournalId);
         outboxPayload.put("ledgerRefundJournalId", refundJournalId);
+        outboxPayload.put("occurredAt", payment.getUpdatedAt());
         outboxPayload.put("createdAt", payment.getUpdatedAt());
         insertOutboxEvent(eventId, paymentId, "payment.refunded", outboxPayload, payment.getUpdatedAt());
 

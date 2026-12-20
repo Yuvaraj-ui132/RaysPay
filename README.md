@@ -21,7 +21,7 @@ Rayspay combines double-entry ledger accounting and reliable webhook infrastruct
 
 ## Try It
 
-**Prerequisites:** Docker Desktop running and Node.js 20+.
+**Prerequisites:** Docker Desktop running (allow **~1.5 GB+ extra RAM** for MongoDB, Redis, `hookmend`, and the demo receiver) and Node.js 20+.
 
 1. **Generate local dev secrets** (creates a git-ignored `.env`):
    - **bash (Linux/macOS):**
@@ -47,14 +47,16 @@ Example output:
 
 ```text
 Rayspay demo (TEST MODE ONLY, fake money) — scenario: success
-1. Created test merchant 5b0c7c7e-2e5a-4f3b-8e2a-6d1a9f0c2e11 (key prefix: rk_test_aB3d...)
-2. Created payment 8f1e2d3c-4b5a-4c6d-8e9f-0a1b2c3d4e5f for Rs 100.00 (status: created)
+1. Created test merchant d09aa4ed-3e85-41aa-a2e8-095c113f3253 (key prefix: rk_test_0-y7...)
+   Registered demo webhook endpoint (hookmend source: m-d09aa4ed-3e85-41aa-a2e8-095c113f3253)
+2. Created payment 30696932-cd17-4fc7-9549-cb951f50a26c for Rs 100.00 (status: created)
 3. Requested authorization from simulator (scenario: success)
 4. Simulator callback arrived — payment is now "authorized"
 5. Captured Rs 100.00 (fee: Rs 2.00, net to merchant: Rs 98.00)
 6. Ledger after capture: clearing Rs 100.00, merchant Rs 98.00, platform fees Rs 2.00
 7. Refunded Rs 100.00 (status: refunded)
 8. Ledger after refund: clearing Rs 0.00, merchant Rs 0.00, platform fees Rs 0.00
+9. Webhooks delivered to merchant-receiver: payment.created, payment.authorized, payment.captured, payment.refunded (signatures verified: YES)
 Demo complete!
 ```
 
