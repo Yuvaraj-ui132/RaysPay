@@ -1,6 +1,8 @@
 # Merchant Webhooks (`hookmend v1.0.0`)
 
-> **TEST MODE ONLY — FAKE MONEY.** Webhooks are delivered through `ghcr.io/yuvaraj-ui132/hookmend:v1.0.0` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7).
+> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.1.0` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v1.0.0` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
+
+See [docs/WEBHOOKS.md in Rays](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/WEBHOOKS.md) for the gateway-side webhook contract as well.
 
 ## 1. Registering an Endpoint
 
@@ -15,7 +17,7 @@ curl -sS -X POST http://127.0.0.1:8080/v1/webhook-endpoints \
 ```
 
 - **URL rules:** `https://` only unless `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` (local demo stack only), no embedded credentials, no `#fragment`, max `2048` characters, and checked by `RealCardDataGuard`.
-- **Backing source:** `services/payments` creates or updates a `hookmend` source with slug `m-<merchantId>` (`38` chars, fitting hookmend `v1.0.0`'s 41-char limit), adapter `generic-hmac`, and shared env var name `RAYSPAY_INGEST_SECRET`.
+- **Backing source:** `rays-payments` creates or updates a `hookmend` source with slug `m-<merchantId>` (`38` chars, fitting hookmend `v1.0.0`'s 41-char limit), adapter `generic-hmac`, and shared env var name `RAYSPAY_INGEST_SECRET`.
 - **Manage:** `GET /v1/webhook-endpoints` lists caller endpoints; `DELETE /v1/webhook-endpoints/{id}` soft-deactivates the endpoint and its hookmend source.
 
 ## 2. Event Types & Example Payloads

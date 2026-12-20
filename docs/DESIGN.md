@@ -1,126 +1,69 @@
-# Rayspay v1 Design
+# Rayspay Platform Design
 
-Status: draft for review. Rayspay is a **test-mode-only** payment platform with **fake money**. It never handles real card or bank data.
+Rayspay is a **test-mode-only** payment platform with **fake money**. It combines three separate repositories through Docker Compose, paired with a demo merchant receiver and a live dashboard:
+
+- **[Rays](https://github.com/Yuvaraj-ui132/Rays)** — payments gateway (`rays-payments:v0.1.0`) and fake bank simulator (`rays-simulator:v0.1.0`).
+- **[LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard)** — double-entry ledger (`ledgerguard:v1.0.1`).
+- **[hookmend](https://github.com/Yuvaraj-ui132/hookmend)** — webhook delivery gateway (`hookmend:v1.0.0`).
+
+It never handles real card numbers or bank details.
 
 ## 1. Goals and non-goals
 
 Goals
-- Show correct payment flows end to end: create, authorize, capture, fail, refund.
-- Money is always correct: balanced double-entry, no double charge, no lost event.
-- Anyone can run it with one command and watch payments move live.
+- Combine Rays, LedgerGuard, and hookmend into one runnable end-to-end payment platform.
+- Keep money records consistent: integer paise only, balanced double-entry journals, idempotency keys on writes, and a transactional outbox feeding hookmend.
+- Verify the full integrated path (payments → simulator → ledger → outbox → hookmend → receiver → dashboard) in CI against pinned published images.
 
-Non-goals for v1
-- Real money, real cards, real bank or UPI integration.
-- End-user login, play-money wallets, daily rewards, public sign-up (possible v2).
-- Multiple currencies, tax, payouts to real banks, Kafka.
+Non-goals
+- Real money, real cards, real bank or UPI integrations.
+- End-user login, multi-tenant merchant switcher, multiple currencies, partial refunds, tax, payouts, or Kafka.
+- Hosting gateway, ledger, or webhook source code in this repository.
 
-## 2. Components
+## 2. How the parts fit together
 
-| Component | Tech | Responsibility |
-|---|---|---|
-| Ledger service (`services/ledger`) | LedgerGuard v1.0.1 (`ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1`), Java 21, Spring Boot, PostgreSQL | Unchanged double-entry ledger core. Source of truth for accounts, balanced journals, and reversals via REST API. |
-| Payments service (`services/payments`) | Java 21, Spring Boot, PostgreSQL, Flyway | Public `/v1` API, merchant API keys, payment state machine, idempotency, and its own transactional outbox. Calls LedgerGuard's REST API and stores `journalEntryId` for every capture and refund. |
-| Event gateway (`services/gateway`) | Node 20, Express 5, MongoDB, Redis, BullMQ | Receives events from the payments service outbox, signs them, and delivers them to merchant webhook URLs with retries. Built on hookmend. |
-| Simulator (`services/simulator`) | Node 20 | Plays the customer and the bank: runs scenarios and answers authorization requests. |
-| Dashboard (`dashboard`) | React, Vite, Server-Sent Events | Live view of payments, ledger entries and webhook deliveries. |
+| Part | Repo | Pinned version | Role |
+| --- | --- | --- | --- |
+| Payments gateway | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-payments:v0.1.0` | `/v1` API, API keys, state machine, idempotency, LedgerGuard client, outbox relay (`OUTBOX_RELAY_ENABLED=true`). |
+| Bank simulator | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-simulator:v0.1.0` | Runs test scenarios and sends HMAC-signed authorization callbacks to `payments`. |
+| Ledger | [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard) | `ledgerguard:v1.0.1` | Balanced double-entry journals, append-only entries, two-step reversals. |
+| Webhook gateway | [hookmend](https://github.com/Yuvaraj-ui132/hookmend) | `hookmend:v1.0.0` | Ingests outbox events, deduplicates, signs, and delivers webhooks with retries. |
+| Merchant receiver | This repo | `services/merchant-receiver` | Demo target endpoint that verifies hookmend HMAC signatures and holds recent events in memory. |
+| Live dashboard | This repo | `services/dashboard` | Express 5 BFF + React/Vite UI polling services every ~1 s over SSE while a browser is connected. |
 
-LedgerGuard and hookmend are consumed as services at pinned released versions. Their code is not copied into this repo.
+Detailed service contracts live in the upstream repos:
+- [Rays API reference](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/API.md)
+- [Rays payments service notes](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/PAYMENTS-SERVICE.md)
+- [Rays simulator scenarios & signing](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/SIMULATOR.md)
+- [LedgerGuard REST contract](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/LEDGER-CONTRACT.md)
 
 ## 3. Money rules
 
-- Amounts are integers in the smallest unit (paise), stored as BIGINT. No floats anywhere.
-- One currency in v1: INR. The currency code is stored on every record so more can be added later.
-- Every ledger transaction has at least two entries and the sum of debits equals the sum of credits. The database enforces this with a constraint or deferred check, not only application code.
-- Ledger entries are append-only. Corrections are new reversing entries, never updates or deletes.
-- A fake platform fee (for example 2 percent, rounded half up, in paise) is taken at capture.
+- Amounts are integers in paise (`BIGINT`), `INR` only. No floating-point numbers.
+- Capture posts one 3-leg `PAYMENT` journal to LedgerGuard: `DEBIT` `RAYSPAY-CLEARING` (gross), `CREDIT` `RAYSPAY-MERCHANT-<merchantId>` (net), `CREDIT` `RAYSPAY-FEES` (2% fee, rounded half up in integers; omitted if `0`).
+- Refund reverses the capture journal using LedgerGuard's two-step reversal flow (`rayspay-payments` requests, `rayspay-sandbox-approver` approves in test mode). Automatic approval is a sandbox simplification, not real four-eyes control.
+- Database triggers and constraints enforce balanced entries and allowed state transitions.
 
-## 4. Payment state machine
+## 4. Event and webhook flow
 
-States: `created`, `authorized`, `captured`, `failed`, `refunded`.
+1. In `rays-payments`, every state change commits its `outbox_events` row in the same PostgreSQL transaction.
+2. In this platform stack, `infra/docker-compose.yml` sets `OUTBOX_RELAY_ENABLED=true`. `OutboxRelay` claims `PENDING` rows with `FOR UPDATE SKIP LOCKED` and posts HMAC-signed requests to `hookmend` (`POST /ingest/m-<merchantId>`).
+3. `hookmend` verifies the ingest signature, deduplicates by `eventId`, signs the outgoing payload with `OUTGOING_SIGNING_SECRET`, and delivers to `http://merchant-receiver:4001/webhooks` with retries and backoff.
+4. `services/merchant-receiver` verifies signatures over raw bytes before parsing and stores recent events in memory.
+5. `services/dashboard` reads payments, ledger balances, and receiver events to update the browser via SSE.
 
-Allowed transitions:
-- created to authorized
-- created to failed
-- authorized to captured
-- authorized to failed
-- captured to refunded (full refund only in v1)
+See [docs/WEBHOOKS.md](./WEBHOOKS.md) and [docs/DASHBOARD.md](./DASHBOARD.md).
 
-`failed` and `refunded` are terminal. Any other transition is rejected with 409 and logged. Every transition writes an audit row (who, when, from, to, reason) in the same database transaction as the state change.
+## 5. Security rules (platform view)
 
-Ledger effects
-- authorized: no money moves (a hold record only).
-- captured: one 3-leg `PAYMENT` journal posted via LedgerGuard (`POST /api/v1/journals`) with deterministic `Idempotency-Key` and `referenceId` set to `capture:<paymentId>`: `DEBIT` customer clearing (`ASSET`) for the gross amount, `CREDIT` merchant payable (`LIABILITY`) for the net amount, and `CREDIT` platform fees (`REVENUE`) for the fee (omitted when fee is `0`, yielding a 2-leg journal). LedgerGuard allows `DEBIT` only on `ASSET` and `CREDIT` only on `LIABILITY` or `REVENUE` for `PAYMENT` journals. The payments service stores the returned `journalEntryId` for every capture because LedgerGuard has no lookup by payment reference.
-- refunded: exact reversal of the capture journal via LedgerGuard's two-step reversal flow (request with reason `refund:<paymentId>`, then approval with deterministic `Idempotency-Key` `refund:<paymentId>` by a different identity than both the requester and the original journal's creator; amounts above `500000` paise require `SENIOR_CHECKER`). The payments service uses two separate service identities—`rayspay-payments` for posting and requesting, and `rayspay-sandbox-approver` for automatic sandbox approval—and stores the returned reversal `journalEntryId`. This automatic approval is a sandbox simplification, not real four-eyes control.
+- All external container images are pinned to exact release tags in `x-images` in [infra/docker-compose.yml](../infra/docker-compose.yml) (no `latest` tags).
+- `ALLOW_PRIVATE_DOWNSTREAM=true` (on `hookmend`) and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` (on `payments`) are set **only** for this local isolated Compose demo so webhooks can reach `http://merchant-receiver:4001`.
+- The dashboard enforces a strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'`) and keeps the demo merchant API key strictly on the server.
+- Secrets come from `.env` (git-ignored, generated locally by `scripts/gen-dev-secrets.{sh,ps1}`).
+- CI runs `Repo Hygiene`, `Dashboard Tests`, `Merchant Receiver Tests`, `End-to-End Payment Flow`, and `CodeQL` (`javascript-typescript`) with pinned action SHAs and read-only default permissions.
 
-Deterministic LedgerGuard account codes:
-- Global customer clearing (`ASSET`): `RAYSPAY-CLEARING`
-- Global platform fees (`REVENUE`): `RAYSPAY-FEES`
-- Per-merchant payable (`LIABILITY`): `RAYSPAY-MERCHANT-<merchantId>`
+## 6. Verification
 
-## 5. API (v1, payments service)
-
-All requests use HTTPS in production and a merchant API key.
-
-- `POST /v1/payments` create (requires `Idempotency-Key`)
-- `POST /v1/payments/{id}/capture` (requires `Idempotency-Key`)
-- `POST /v1/payments/{id}/refunds` (requires `Idempotency-Key`)
-- `GET /v1/payments/{id}` and `GET /v1/payments` (paginated, filter by status)
-- Internal only: `POST /internal/processor-events` (simulator callbacks, HMAC signed)
-
-Idempotency
-- Scope: per merchant and key. Store the request hash and the stored response.
-- Same key and same request: return the stored response, no new effect.
-- Same key and different request: 422.
-- Same key while the first request is still running: 409 and a retry hint.
-- A unique database constraint decides races, not a read-then-write check.
-- Keys expire after 24 hours.
-
-Errors use one JSON shape: `code`, `message`, `requestId`. No stack traces or internal details.
-
-## 6. Event flow
-
-1. A state change and its event row are written in one database transaction (transactional outbox).
-2. A relay inside the payments service (`OutboxRelay`) claims `PENDING` rows with `FOR UPDATE SKIP LOCKED` and posts them to `hookmend` `v1.0.0` (`POST /ingest/m-<merchantId>`, slug format chosen to fit hookmend's 41-char limit) signed with `x-gateway-timestamp` (epoch milliseconds), `x-gateway-delivery-id` (outbox row UUID, no dots), and `x-gateway-signature: sha256=<hex>`. Delivery is at-least-once; every event carries `eventId`, `paymentId`, and `occurredAt`.
-3. `hookmend` verifies the ingest signature, deduplicates by `eventId`, signs the payload with the global `OUTGOING_SIGNING_SECRET` (`HMAC-SHA256("<timestampMs>.<eventId>.<rawBody>")`), and delivers it to the merchant's registered `downstreamUrl` with retries and backoff (see [docs/WEBHOOKS.md](./WEBHOOKS.md)).
-4. Merchants must treat webhooks as at-least-once, expect out-of-order delivery during retries, and dedupe by `eventId`.
-5. Simulator callbacks into the payments service (`POST /internal/processor-events`) are signed with `HMAC-SHA256("<timestamp>.<eventId>.<rawBody>")` using `PAYMENTS_PROCESSOR_SECRET` (headers `X-Rayspay-Timestamp`, `X-Rayspay-Signature`, ±5 minute window, verified on raw bytes before parsing) and deduplicated by `eventId`. Events for payments no longer in `created` are recorded and answered `200 {"result":"ignored"}`.
-6. LedgerGuard's own outbox stays off (in-memory transport, no Kafka); the payments service's outbox feeds `hookmend`.
-
-## 7. Simulator
-
-- Scenarios: `success`, `insufficient_funds`, `bank_timeout`, `late_callback`, `duplicate_callback`, `out_of_order`, and seeded `random` (pure function of `(SIMULATOR_SEED, paymentId)` with default weights `85/8/4/3`).
-- Controls: configurable delays and weights via env vars and a fixed `SIMULATOR_SEED` so runs are reproducible.
-- `services/payments` calls `POST /v1/authorize` signed with `SIMULATOR_SHARED_SECRET` (`HMAC-SHA256("<timestamp>.<requestId>.<rawBody>")`). The simulator delivers callbacks to `POST /internal/processor-events` signed with `PAYMENTS_PROCESSOR_SECRET` using deterministic `eventId`s and exponential backoff retries (max 6 on network errors/`429`/`5xx`, permanent drop on other `4xx`).
-- Pending callbacks are kept in memory (lost on simulator restart; a payments-side stale-`created` sweeper is planned later).
-- The simulator port is internal-only in Docker Compose. It only uses fake test data and rejects Luhn-valid 13–19 digit strings. See [docs/SIMULATOR.md](./SIMULATOR.md).
-
-## 8. Security rules
-
-- Merchant API keys: prefix `rk_test_`, at least 32 random bytes, shown once, stored only as a hash, comparable in constant time, revocable.
-- Test mode only. Reject and never log anything that looks like a real card number (Luhn check at the edge).
-- Rate limits per API key and per IP. Request body size limits.
-- Webhook URLs: HTTPS only in production, SSRF protection (reuse hookmend's blocked address ranges and DNS pinning).
-- Secrets only from environment variables. No defaults in production, and startup fails if they are missing or weak.
-- Logs: structured, with a request id, never including keys, secrets or full payloads.
-- Least privilege: the service database user cannot drop tables; ledger tables have no update or delete grants for the app role.
-- Dependencies pinned and scanned by Dependabot, CodeQL and secret scanning.
-- Service auth to LedgerGuard: LedgerGuard has no production token endpoint, so the payments service signs short-lived HS256 JWTs with the shared secret, asking only for the roles needed for each call (using separate identities for posting/requesting vs sandbox reversal approval). The secret comes only from environment variables, is never committed or logged, and the ledger must not be reachable from outside the Docker network. A real deployment would use an identity provider.
-
-## 9. Testing proof
-
-- Property check: after any sequence of operations, total debits equal total credits.
-- Concurrency test: N parallel captures of one payment produce exactly one capture.
-- Idempotency replay tests, including races.
-- Chaos tests: gateway down, ledger restart mid-flow, duplicated and reordered webhooks. No event lost, none applied twice.
-- Load test with k6. Only measured numbers are ever quoted in docs or on a resume.
-
-## 10. Build order
-
-1. Run LedgerGuard v1.0.1 in Docker Compose and verify the contract with a smoke test (see [docs/LEDGER-CONTRACT.md](./LEDGER-CONTRACT.md)).
-2. Payments API and state machine with idempotency and the outbox.
-3. Gateway integration: outbox relay to hookmend-based gateway, signed delivery to merchants.
-4. Simulator with scenarios and seeds.
-5. Dashboard with live updates.
-6. One-command Docker Compose, docs, demo video, measured load numbers.
-
-Each phase ends with green CI and a reviewed pull request before the next starts.
+- `scripts/e2e-payment-flow.mjs` tests the full integrated stack against the pulled images: merchant bootstrap, webhook endpoint registration, `success` → capture → ledger balances → refund → zero, all failure/edge scenarios (`insufficient_funds`, `bank_timeout`, `late_callback`, `duplicate_callback`, `out_of_order`, seeded `random`), receiver downtime retry, hookmend downtime outbox hold/recovery, and dashboard `/health` + live SSE `payment_status`.
+- `scripts/demo.mjs` walks through a single payment from creation to verified webhook delivery (steps 1–9).
+- Component-level tests for `payments`, `simulator`, and the LedgerGuard contract smoke test run in [Yuvaraj-ui132/Rays](https://github.com/Yuvaraj-ui132/Rays).

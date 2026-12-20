@@ -1,6 +1,0 @@
-target/
-.mvn/
-.git/
-*.log
-.env
-.env.*

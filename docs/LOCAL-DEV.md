@@ -1,51 +1,75 @@
-# Local Development & Ledger Contract Smoke Test
+# Local Development & Image Bumps
 
 > **TEST MODE ONLY — FAKE MONEY.** Never enter real card, bank, or financial credentials.
 
 ## Prerequisites
 
-- **Docker** and **Docker Compose v2** (allocate roughly **1.5 GB+ extra RAM** for the full stack including MongoDB 7 `rs0`, Redis 7, `hookmend v1.0.0`, and `merchant-receiver`)
+- **Docker** and **Docker Compose v2** (allocate roughly **1.5 GB+ extra RAM** for the full stack including MongoDB 7 `rs0`, Redis 7, `hookmend v1.0.0`, `ledgerguard v1.0.1`, `rays-payments v0.1.0`, `rays-simulator v0.1.0`, `merchant-receiver`, and `dashboard`)
 - **Node.js 20+**
 
 > **WARNING — LOCAL DEMO STACK ONLY.** `infra/docker-compose.yml` sets `ALLOW_PRIVATE_DOWNSTREAM=true` on `hookmend` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` on `payments` so the demo can deliver webhooks to `http://merchant-receiver:4001`. **Never enable either flag on a public deployment.**
 
 ## 1. Generate local `.env` secrets
 
-The `.env` file is git-ignored and holds random local secrets (`JWT_SECRET`, `AUDIT_HMAC_SECRET`, `POSTGRES_PASSWORD`). Never print or commit it.
+The `.env` file is git-ignored and holds random local secrets. Never print or commit it.
 
 **Linux / macOS (Bash):**
 
 ```bash
-./scripts/gen-dev-secrets.sh
+bash scripts/gen-dev-secrets.sh
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-.\scripts\gen-dev-secrets.ps1
+powershell -ExecutionPolicy Bypass -File scripts/gen-dev-secrets.ps1
 ```
 
-## 2. Start PostgreSQL, LedgerGuard `v1.0.1`, and Payments Service
+## 2. Start the platform stack
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
 ```
 
-- PostgreSQL (`pgvector/pgvector:0.8.7-pg16`) is internal to the Docker network (no host port published). On a fresh volume, `infra/postgres/init/01-init-payments-db.sh` runs via `/docker-entrypoint-initdb.d` to create the separate `rayspay_payments_test` database and `rayspay_payments` user.
-  - **Important:** `docker-entrypoint-initdb.d` scripts run **only when the Postgres data volume is empty**. If you already have an existing volume from an earlier run, recreate it with `docker compose --env-file .env -f infra/docker-compose.yml down -v` before starting again. In production, LedgerGuard and `services/payments` run against separate database instances.
-- LedgerGuard (`ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1`) listens on `http://127.0.0.1:8081` only (`LEDGER_PORT`), with Kafka, AI triage, and `/api/v1/dev/token` disabled. `v1.0.1` fixed the `v1.0.0` Metaspace startup issue (default `-XX:MaxMetaspaceSize=192m`), so no `JAVA_OPTS` override is needed.
-- `services/payments` listens on `http://127.0.0.1:8080` only (`PAYMENTS_PORT`).
-- `services/dashboard` listens on `http://127.0.0.1:3001` only (`DASHBOARD_PORT`). See [docs/DASHBOARD.md](./DASHBOARD.md).
+Pinned images pulled from GHCR / Docker Hub (defined in the `x-images` block at the top of `infra/docker-compose.yml`):
 
-## 3. Run the contract smoke test
+- `ghcr.io/yuvaraj-ui132/rays-payments:v0.1.0` — listens on `http://127.0.0.1:8080` (`PAYMENTS_PORT`), with `OUTBOX_RELAY_ENABLED=true`.
+- `ghcr.io/yuvaraj-ui132/rays-simulator:v0.1.0` — internal to the Docker network only.
+- `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1` — listens on `http://127.0.0.1:8081` (`LEDGER_PORT`), with Kafka, AI triage, and `/api/v1/dev/token` disabled.
+- `ghcr.io/yuvaraj-ui132/hookmend:v1.0.0` — internal to the Docker network only.
+- `pgvector/pgvector:0.8.7-pg16`, `mongo:7.0.50`, `redis:7.4.12-alpine` — internal data stores.
+
+Built locally from this repo:
+
+- `services/merchant-receiver` — listens on `http://127.0.0.1:4001` (`MERCHANT_RECEIVER_PORT`).
+- `services/dashboard` — listens on `http://127.0.0.1:3001` (`DASHBOARD_PORT`). See [docs/DASHBOARD.md](./DASHBOARD.md).
+
+On a fresh Postgres volume, `infra/postgres/init/01-init-payments-db.sh` creates the separate `rayspay_payments_test` database and `rayspay_payments` user. If you have an old volume from an earlier run, recreate it with `docker compose --env-file .env -f infra/docker-compose.yml down -v` first.
+
+## 3. Run the demo or end-to-end check
 
 ```bash
-node scripts/ledger-smoke-test.mjs
+node scripts/demo.mjs
 ```
 
-The script self-signs short-lived (5-minute) HS256 JWTs with `node:crypto` and verifies account creation, 3-leg `PAYMENT` capture, idempotency replay, invalid-journal rejections, two-step refund + same-identity rejection, `401`/`403` auth enforcement, and contract alignment with [docs/LEDGER-CONTRACT.md](./LEDGER-CONTRACT.md).
+Or run the full end-to-end check (all scenarios, downtime retries, and dashboard SSE):
 
-## 4. Tear down
+```bash
+node scripts/e2e-payment-flow.mjs
+```
+
+The standalone LedgerGuard contract smoke test now lives in [Yuvaraj-ui132/Rays](https://github.com/Yuvaraj-ui132/Rays).
+
+## 4. Bumping pinned image versions
+
+All external image tags are pinned in one place — the `x-images` block at the top of [infra/docker-compose.yml](../infra/docker-compose.yml):
+
+1. Update the tag in `x-images` (never use `latest`).
+2. Update the matching version in the table in [README.md](../README.md) (and `docs/DESIGN.md` / `docs/ARCHITECTURE.md` if applicable).
+3. Test locally with `docker compose --env-file .env -f infra/docker-compose.yml down -v`, `up -d --wait`, `node scripts/e2e-payment-flow.mjs`, and `node scripts/demo.mjs`.
+4. Open a pull request and wait for `End-to-End Payment Flow` to pass before merging.
+
+## 5. Tear down
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml down -v
