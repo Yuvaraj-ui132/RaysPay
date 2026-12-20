@@ -2,13 +2,14 @@
 
 > **TEST MODE ONLY — FAKE MONEY.** No real cards, no real payments. This dashboard is a local sandbox demo tool, not a production operator console.
 
-## What It Is
+## Features
 
-A single-container Node 20 / Express 5 backend-for-frontend (BFF) serving a static React 18 + Vite (`6.4.6`) client. It lets you:
-- Create fake INR payments (`Rs 1`–`Rs 100000`) and choose any simulator scenario.
-- Watch payment statuses (`created`, `authorized`, `captured`, `failed`, `refunded`) update live over Server-Sent Events without refreshing.
-- Trigger `Capture` (enabled only for `authorized`) and `Refund` (enabled only for `captured`).
-- Watch the three LedgerGuard balances (`Clearing`, `Merchant`, `Platform fees`) and the live `Webhooks received` feed (with `Signature verified` status from `merchant-receiver`).
+- **App shell & navigation:** Left sidebar (`Overview`, `Payments`, `Webhooks`, `Ledger`), top bar with live SSE connection pill (`Connected` / `Reconnecting`), persistent `TEST MODE` badge, fake-money banner, and **light/dark theme toggle** (defaults to `prefers-color-scheme`, persisted safely in `localStorage` inside `try/catch`).
+- **Overview KPIs:** Live cards computed strictly from the stream (`Captured volume`, `Total payments`, `Success rate` as `captured / (captured + failed)` showing `—` when zero, and `Fees collected` at 2% integer half-up), animated count-ups, and skeleton loading before the first snapshot.
+- **Ledger balances:** Live `Clearing`, `Merchant payable`, and `Platform fees` cards with animated number changes and a subtle change flash.
+- **Payments table & verification drawer:** Status badges with color and icon (pulsing on transition), copyable payment IDs, status filter chips, `Capture`/`Refund` actions enabled only when valid, and a slide-over **verification timeline** stepper (`Created` → `Sent to bank simulator` → `Bank response` → `Captured` → `Ledger posted` → `Webhooks delivered & signature verified` → `Refunded`) derived solely from real stream data without inventing missing timestamps.
+- **New payment modal:** Amount in rupees (`1..100000`), simulator scenario picker, and labeled fake payment-method choices (`Test Card (simulator)`, `Test UPI (simulator)`, `Test Netbanking (simulator)` — **no card number inputs**), followed by a live progress sequence driven by real stream callbacks.
+- **Webhooks view & toasts:** Live feed with event-type chips, `Signature verified` badge, slide-in animations, toast notifications on new events, and a capped list (`100` entries).
 
 ## How to Open
 
@@ -20,17 +21,18 @@ http://127.0.0.1:3001
 
 (Port comes from `DASHBOARD_PORT`, default `3001`, published on `127.0.0.1` only.)
 
-## Security Model
+## Security Model & CSP
 
-- **Merchant API key stays on the server:** On startup the dashboard server bootstraps one demo merchant via `POST /internal/merchants` and registers `http://merchant-receiver:4001/webhooks` via `POST /v1/webhook-endpoints` (the same way `scripts/demo.mjs` does). The merchant API key lives only in server memory and is **never** sent to the browser or logged.
-- **No SSRF:** All upstream URLs (`PAYMENTS_BASE_URL`, `LEDGER_BASE_URL`, `RECEIVER_BASE_URL`, `DASHBOARD_WEBHOOK_URL`) come solely from server env vars. No user-supplied URLs or hosts are accepted or forwarded.
-- **Browser hardening:** `helmet` sets strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'`). Zero inline scripts or inline styles. `vite` is pinned to `6.4.6` and dev mode binds to `127.0.0.1` only (never `--host`).
-- **Rate limits & input validation:** `POST /api/*` and `GET /api/stream` are rate-limited per IP (`DASHBOARD_RATE_LIMIT_PER_MINUTE`, default `120`). Body size is capped at `16 KB`. `:id` parameters require a valid UUID; `amountRupees` requires an integer `1..100000`; `scenario` must match the simulator's allowed list. Errors are generic (no stack traces, no upstream response bodies).
-- **Fail-closed startup:** Refuses to start if required URLs or secrets (`PAYMENTS_ADMIN_TOKEN`, `LEDGER_JWT_SECRET`) are missing, too short, or equal `change-me`.
+- **Strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'`):** Zero inline scripts, zero inline `style` attributes, zero `<style>` tags, and zero external fonts, CDNs, images, or scripts. All styling uses bundled CSS classes and `data-theme` attributes; a unit test enforces `document.querySelectorAll('[style]').length === 0`.
+- **Merchant API key stays on the server:** Bootstraps one demo merchant and webhook endpoint on startup (same flow as `scripts/demo.mjs`); the API key lives strictly in server memory and is never sent to browsers or logged.
+- **No SSRF:** All upstream URLs come solely from server env vars; user-supplied URLs or hosts are never accepted.
+- **Input validation & rate limits:** `helmet`, `express-rate-limit` per IP on `/api/*`, `16 KB` body limit, strict UUID/amount/scenario validation, generic errors without stack traces or upstream bodies, fail-closed startup.
+- **Accessibility & reduced motion:** Keyboard-accessible controls and rows, visible focus rings, `aria-live` status/toast updates, AA contrast in both light and dark themes, `tabular-nums` for money, and `@media (prefers-reduced-motion: reduce)` disabling/shortening all animations.
 
 ## Known Limits
 
+- **KPIs are computed from the last 100 payments of the current demo merchant.**
 - **Demo-only, single merchant:** Bootstraps one fresh demo merchant on each container start; there is no user login or multi-tenant switcher.
-- **Polling instead of push:** The BFF polls `payments`, `ledger`, and `merchant-receiver` roughly once per second **only while at least one browser is connected** (and emits SSE keep-alive comments every 15 s). If no browser is connected, polling stops.
+- **Polling instead of push:** The BFF polls `payments`, `ledger`, and `merchant-receiver` roughly once per second **only while at least one browser is connected** (and emits SSE keep-alive comments every 15 s).
 - **In-memory SSE cap:** Up to `DASHBOARD_MAX_SSE_CLIENTS` (default `20`) concurrent browser streams are accepted (`429` beyond the cap).
 - **Global ledger balances:** `Clearing` and `Platform fees` show the live balance of the shared LedgerGuard accounts; `Merchant` shows the dashboard merchant's own payable account.
