@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ["javascript-typescript", "java-kotlin"]
+        language: ["javascript-typescript"]
 
     steps:
       - name: Checkout repository

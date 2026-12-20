@@ -44,7 +44,7 @@ jobs:
             echo "HOOKMEND_BACKOFF_MAX_MS=1000"
           } >> .env
 
-      - name: Start full Compose stack
+      - name: Start Compose stack with pinned images
         run: docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
 
       - name: Run end-to-end payment flow check

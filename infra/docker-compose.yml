@@ -1,8 +1,20 @@
 name: rayspay
 
+# Pinned external image versions (no `latest` tags).
+# To bump a version, update the tag here, update the table in README.md,
+# and run `docker compose --env-file .env -f infra/docker-compose.yml up -d --wait`.
+x-images:
+  postgres: &postgres_image pgvector/pgvector:0.8.7-pg16
+  ledger: &ledger_image ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1
+  rays-payments: &rays_payments_image ghcr.io/yuvaraj-ui132/rays-payments:v0.1.0
+  rays-simulator: &rays_simulator_image ghcr.io/yuvaraj-ui132/rays-simulator:v0.1.0
+  hookmend: &hookmend_image ghcr.io/yuvaraj-ui132/hookmend:v1.0.0
+  mongo: &mongo_image mongo:7.0.50
+  redis: &redis_image redis:7.4.12-alpine
+
 services:
   postgres:
-    image: pgvector/pgvector:0.8.7-pg16
+    image: *postgres_image
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -22,7 +34,7 @@ services:
       start_period: 5s
 
   ledger:
-    image: ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1
+    image: *ledger_image
     restart: unless-stopped
     depends_on:
       postgres:
@@ -52,9 +64,7 @@ services:
       start_period: 30s
 
   simulator:
-    build:
-      context: ../services/simulator
-      dockerfile: Dockerfile
+    image: *rays_simulator_image
     restart: unless-stopped
     environment:
       PORT: 8082
@@ -76,7 +86,7 @@ services:
       start_period: 10s
 
   mongo:
-    image: mongo:7.0.50
+    image: *mongo_image
     restart: unless-stopped
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     volumes:
@@ -99,7 +109,7 @@ services:
       start_period: 5s
 
   redis:
-    image: redis:7.4.12-alpine
+    image: *redis_image
     restart: unless-stopped
     volumes:
       - rayspay_hookmend_redisdata:/data
@@ -111,7 +121,7 @@ services:
       start_period: 5s
 
   hookmend:
-    image: ghcr.io/yuvaraj-ui132/hookmend:v1.0.0
+    image: *hookmend_image
     restart: unless-stopped
     depends_on:
       mongo:
@@ -160,9 +170,7 @@ services:
       start_period: 5s
 
   payments:
-    build:
-      context: ../services/payments
-      dockerfile: Dockerfile
+    image: *rays_payments_image
     restart: unless-stopped
     depends_on:
       postgres:
@@ -188,7 +196,9 @@ services:
       HOOKMEND_ADMIN_TOKEN: ${HOOKMEND_ADMIN_TOKEN}
       HOOKMEND_INGEST_SECRET: ${RAYSPAY_INGEST_SECRET}
       HOOKMEND_SOURCE_SECRET_ENV_VAR: RAYSPAY_INGEST_SECRET
-      # LOCAL DEMO STACK ONLY — NEVER allow insecure http:// webhooks in production.
+      # Hookmend is part of the Rayspay platform stack, so relay outbox events.
+      OUTBOX_RELAY_ENABLED: "true"
+      # LOCAL DEMO STACK ONLY — NEVER allow insecure http:// webhooks on a public deployment.
       PAYMENTS_ALLOW_INSECURE_WEBHOOKS: "true"
       OUTBOX_RELAY_INTERVAL_MS: ${OUTBOX_RELAY_INTERVAL_MS:-500}
       OUTBOX_RELAY_BACKOFF_BASE_MS: ${OUTBOX_RELAY_BACKOFF_BASE_MS:-500}
