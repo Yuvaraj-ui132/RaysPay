@@ -135,6 +135,11 @@ async function readThreeBalances(ledgerUrl, secret, issuer, merchantId) {
   };
 }
 
+export function makeDemoMerchantReference() {
+  const id = randomUUID().replace(/-/g, "").slice(0, 12);
+  return `demo-r${id.slice(0, 4)}x${id.slice(4, 8)}z${id.slice(8, 12)}`;
+}
+
 async function main() {
   const scenario = (process.argv[2] ?? "success").trim();
   if (!ALLOWED_SCENARIOS.includes(scenario)) {
@@ -210,7 +215,7 @@ async function main() {
     body: JSON.stringify({
       amountPaise,
       currency: "INR",
-      merchantReference: `demo-${Date.now()}`
+      merchantReference: makeDemoMerchantReference()
     })
   });
   if (createRes.status !== 201 || !createRes.json?.id) {
@@ -333,6 +338,11 @@ async function main() {
   console.log("Demo complete!");
 }
 
-main().catch((err) => {
-  fail(err?.message ?? "Unexpected error");
-});
+const isEntryPoint =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isEntryPoint) {
+  main().catch((err) => {
+    fail(err?.message ?? "Unexpected error");
+  });
+}

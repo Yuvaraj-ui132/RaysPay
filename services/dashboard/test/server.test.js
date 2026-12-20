@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createDashboardApp, isValidUuid, validateCreatePaymentBody } from "../server/app.js";
 import { loadConfig } from "../server/config.js";
 import { createDiffTracker } from "../server/diff.js";
+import { makeDemoMerchantReference } from "../../../scripts/demo.mjs";
 
 const SECRET_KEY = "rk_test_super_secret_merchant_api_key_value_do_not_leak";
 const ADMIN_TOKEN = "dash-test-admin-token-at-least-24-chars";
@@ -299,5 +300,94 @@ describe("dashboard HTTP API, SSE client cap, and secret isolation", () => {
 
     c1.close();
     c2.close();
+  });
+
+  it("removes client and stops timers if disconnected during initial snapshot fetch", async () => {
+    let resolveDeferred;
+    const deferred = new Promise((resolve) => {
+      resolveDeferred = resolve;
+    });
+
+    const slowFetch = async (targetUrl) => {
+      if (targetUrl.includes("/v1/payments?limit=")) {
+        await deferred;
+        return { ok: true, status: 200, json: async () => ({ data: [] }) };
+      }
+      if (targetUrl.endsWith("/events")) {
+        return { ok: true, status: 200, json: async () => ({ events: [] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    ctx = createDashboardApp({
+      config: makeConfig({ maxSseClients: 5 }),
+      merchantState: { merchantId: MERCHANT_ID, apiKey: SECRET_KEY },
+      fetchFn: slowFetch,
+      readBalancesFn: async () => ({ clearingPaise: 0, merchantPaise: 0, feesPaise: 0 })
+    });
+    server = await new Promise((resolve) => {
+      const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    url = `http://127.0.0.1:${server.address().port}`;
+
+    const client = await openSse(`${url}/api/stream`);
+    expect(client.status).toBe(200);
+    expect(ctx.getClientCount()).toBe(1);
+    expect(ctx.hasActiveTimers()).toBe(true);
+
+    // Disconnect while fetchSnapshot is still waiting on deferred
+    client.close();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ctx.getClientCount()).toBe(0);
+    expect(ctx.hasActiveTimers()).toBe(false);
+
+    // Resolve deferred fetch; server must not write or leak client/timers
+    resolveDeferred();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ctx.getClientCount()).toBe(0);
+    expect(ctx.hasActiveTimers()).toBe(false);
+  });
+
+  it("does not consume shared diff state when client B connects so client A still gets changes", async () => {
+    await boot({ maxSseClients: 5 });
+    const pid = "33333333-3333-4333-8333-333333333333";
+    fake.payments.push({
+      id: pid,
+      status: "created",
+      amountPaise: 10_000,
+      currency: "INR",
+      merchantReference: null,
+      createdAt: "2026-12-20T10:00:00.000Z"
+    });
+
+    const clientA = await openSse(`${url}/api/stream`);
+    await ctx.pollOnce(); // primes shared diffTracker with "created"
+    expect(clientA.getBuffer()).toContain('"status":"created"');
+
+    // Status changes between polls
+    fake.payments[0] = { ...fake.payments[0], status: "authorized" };
+
+    // Client B connects BEFORE next poll runs
+    const clientB = await openSse(`${url}/api/stream`);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(clientB.getBuffer()).toContain('"status":"authorized"');
+
+    // Next normal poll must STILL deliver "authorized" to client A
+    await ctx.pollOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(clientA.getBuffer()).toContain('"status":"authorized"');
+
+    clientA.close();
+    clientB.close();
+  });
+
+  it("generates 1,000 demo merchantReference values without any 13+ digit run", () => {
+    const digits13Plus = /\d{13,}/;
+    for (let i = 0; i < 1000; i++) {
+      const ref = makeDemoMerchantReference();
+      expect(ref).toMatch(/^[A-Za-z0-9_.:-]{1,128}$/);
+      expect(digits13Plus.test(ref)).toBe(false);
+      expect(digits13Plus.test(ref.replace(/[ -]/g, ""))).toBe(false);
+    }
   });
 });

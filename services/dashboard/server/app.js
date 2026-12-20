@@ -376,28 +376,34 @@ export function createDashboardApp({
     clients.add(res);
     startTimersIfNeeded();
 
-    // Send initial state to the newly connected client so the UI renders immediately
+    const cleanup = () => {
+      clients.delete(res);
+      stopTimersIfIdle();
+    };
+    req.on("close", cleanup);
+
+    // Fetch initial state for this client only; do NOT consume the shared diffTracker
+    // so already-connected clients never miss a diff on the next poll cycle.
+    let initialSnapshot = lastSnapshot;
     try {
-      const snapshot = await fetchSnapshot();
-      lastSnapshot = snapshot;
-      // Prime global diff tracker cleanly
-      diffTracker.diffSnapshot(snapshot);
+      initialSnapshot = await fetchSnapshot();
+      lastSnapshot = initialSnapshot;
     } catch {
       // Fall back to last cached snapshot
     }
 
-    for (const p of lastSnapshot.payments) {
-      res.write(formatSseMessage("payment_status", p));
-    }
-    res.write(formatSseMessage("balances", lastSnapshot.balances));
-    for (const w of lastSnapshot.webhooks) {
-      res.write(formatSseMessage("webhook_received", sanitizeWebhook(w)));
+    if (res.writableEnded || res.destroyed || !clients.has(res)) {
+      cleanup();
+      return;
     }
 
-    req.on("close", () => {
-      clients.delete(res);
-      stopTimersIfIdle();
-    });
+    for (const p of initialSnapshot.payments) {
+      res.write(formatSseMessage("payment_status", p));
+    }
+    res.write(formatSseMessage("balances", initialSnapshot.balances));
+    for (const w of initialSnapshot.webhooks) {
+      res.write(formatSseMessage("webhook_received", sanitizeWebhook(w)));
+    }
   });
 
   if (staticDir) {
@@ -417,5 +423,11 @@ export function createDashboardApp({
     return sendError(res, 500, "INTERNAL_ERROR", "An unexpected internal error occurred");
   });
 
-  return { app, close, pollOnce, getClientCount: () => clients.size };
+  return {
+    app,
+    close,
+    pollOnce,
+    getClientCount: () => clients.size,
+    hasActiveTimers: () => Boolean(pollTimer || keepAliveTimer)
+  };
 }
