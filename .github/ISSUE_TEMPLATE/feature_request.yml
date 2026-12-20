@@ -12,10 +12,12 @@ body:
     attributes:
       label: Component
       options:
-        - services/ledger
-        - services/gateway
-        - services/simulator
-        - dashboard
+        - services/dashboard
+        - services/merchant-receiver
+        - Rays gateway or simulator (report in the Rays repo)
+        - LedgerGuard (report in the Ledgerguard repo)
+        - hookmend (report in the hookmend repo)
+        - infra / Docker Compose / scripts
         - docs / repo / CI
     validations:
       required: true
