@@ -1,8 +1,12 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="72" height="72" alt="Rayspay logo">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/rayspay-logo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/rayspay-logo-light.png">
+  <img alt="Rayspay" src="./docs/assets/rayspay-logo-light.png" width="280">
+</picture>
 
-# Rayspay
+<br>
 
 Rayspay is a test-mode (fake money) payment platform, modelled on Stripe, that combines **Rays** (gateway + bank simulator), **LedgerGuard** (ledger) and **hookmend** (webhooks), with a live dashboard.
 

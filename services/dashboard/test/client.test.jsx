@@ -205,4 +205,21 @@ describe("App component", () => {
     expect(container.querySelectorAll("[style]").length).toBe(0);
     expect(document.querySelectorAll("style").length).toBe(0);
   });
+
+  it("switches the header logo between light and dark mode variants", () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    window.localStorage.setItem("rayspay-dashboard-theme", "light");
+    render(<App />);
+
+    const logo = screen.getByAltText("Rayspay");
+    expect(logo.getAttribute("src")).toContain("rayspay-logo-light");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to dark mode" }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(screen.getByAltText("Rayspay").getAttribute("src")).toContain("rayspay-logo-dark");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to light mode" }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(screen.getByAltText("Rayspay").getAttribute("src")).toContain("rayspay-logo-light");
+  });
 });
