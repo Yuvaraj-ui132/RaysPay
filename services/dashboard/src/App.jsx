@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { capturePayment, createPayment, refundPayment } from "./api.js";
+import logoDark from "./assets/rayspay-logo-dark.png";
+import logoLight from "./assets/rayspay-logo-light.png";
 import AnimatedNumber from "./components/AnimatedNumber.jsx";
 import {
   IconCheck,
@@ -11,7 +13,6 @@ import {
   IconPlus,
   IconSun,
   IconWebhooks,
-  LogoMark,
   StatusIcon
 } from "./components/Icons.jsx";
 import NewPaymentModal from "./components/NewPaymentModal.jsx";
@@ -401,11 +402,8 @@ export default function App() {
     <div className="shell">
       <aside className="sidebar" aria-label="Primary navigation">
         <div className="brand">
-          <LogoMark />
-          <div>
-            <span className="brand-name">Rayspay</span>
-            <span className="brand-sub">Sandbox</span>
-          </div>
+          <img src={logoDark} alt="" aria-hidden="true" className="brand-logo" />
+          <span className="brand-sub">Sandbox</span>
         </div>
 
         <nav className="nav-list">
@@ -440,6 +438,11 @@ export default function App() {
 
         <header className="topbar">
           <div className="topbar-left">
+            <img
+              src={theme === "dark" ? logoDark : logoLight}
+              alt="Rayspay"
+              className="topbar-logo"
+            />
             <h1 className="page-title">{viewTitle}</h1>
             <span className="topbar-badge">TEST MODE</span>
           </div>
