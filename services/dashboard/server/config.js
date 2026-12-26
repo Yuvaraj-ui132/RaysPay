@@ -51,6 +51,28 @@ function parsePositiveInt(env, name, fallback) {
   return n;
 }
 
+export const DEFAULT_ALLOWED_HOSTS = Object.freeze([
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "dashboard"
+]);
+
+function parseAllowedHosts(env, name, defaults) {
+  const raw = env[name];
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return [...defaults];
+  }
+  const hosts = String(raw)
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  if (hosts.length === 0) {
+    throw new Error(`Invalid empty value for ${name}`);
+  }
+  return hosts;
+}
+
 export function loadConfig(env = process.env) {
   const paymentsBaseUrl = requireUrl(env, "PAYMENTS_BASE_URL");
   const ledgerBaseUrl = requireUrl(env, "LEDGER_BASE_URL");
@@ -68,10 +90,11 @@ export function loadConfig(env = process.env) {
     paymentsAdminToken,
     ledgerJwtSecret,
     ledgerJwtIssuer: (env.LEDGER_JWT_ISSUER ?? "ledgerguard").trim() || "ledgerguard",
-    pollIntervalMs: parsePositiveInt(env, "DASHBOARD_POLL_INTERVAL_MS", 1000),
+    pollIntervalMs: parsePositiveInt(env, "DASHBOARD_POLL_INTERVAL_MS", 3000),
     keepAliveMs: parsePositiveInt(env, "DASHBOARD_SSE_KEEPALIVE_MS", 15000),
     maxSseClients: parsePositiveInt(env, "DASHBOARD_MAX_SSE_CLIENTS", 20),
     rateLimitPerMinute: parsePositiveInt(env, "DASHBOARD_RATE_LIMIT_PER_MINUTE", 120),
-    upstreamTimeoutMs: parsePositiveInt(env, "DASHBOARD_UPSTREAM_TIMEOUT_MS", 5000)
+    upstreamTimeoutMs: parsePositiveInt(env, "DASHBOARD_UPSTREAM_TIMEOUT_MS", 5000),
+    allowedHosts: parseAllowedHosts(env, "DASHBOARD_ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)
   };
 }

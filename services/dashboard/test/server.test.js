@@ -1,7 +1,8 @@
 // @vitest-environment node
 import http from "node:http";
+import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { createDashboardApp, isValidUuid, validateCreatePaymentBody } from "../server/app.js";
+import { createDashboardApp, isAllowedHost, isValidUuid, validateCreatePaymentBody } from "../server/app.js";
 import { loadConfig } from "../server/config.js";
 import { createDiffTracker } from "../server/diff.js";
 import { makeDemoMerchantReference } from "../../../scripts/demo.mjs";
@@ -136,7 +137,71 @@ describe("dashboard config fail-closed rules", () => {
       })
     ).toThrow(/change-me/);
   });
+
+  it("defaults pollIntervalMs to 3000 ms and allowedHosts to loopback + docker service name", () => {
+    const cfg = loadConfig({
+      PAYMENTS_BASE_URL: "http://payments:8080",
+      LEDGER_BASE_URL: "http://ledger:8080",
+      RECEIVER_BASE_URL: "http://receiver:4001",
+      DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
+      PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN,
+      LEDGER_JWT_SECRET: JWT_SECRET
+    });
+    expect(cfg.pollIntervalMs).toBe(3000);
+    expect(cfg.allowedHosts).toEqual(["localhost", "127.0.0.1", "::1", "dashboard"]);
+
+    const custom = loadConfig({
+      PAYMENTS_BASE_URL: "http://payments:8080",
+      LEDGER_BASE_URL: "http://ledger:8080",
+      RECEIVER_BASE_URL: "http://receiver:4001",
+      DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
+      PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN,
+      LEDGER_JWT_SECRET: JWT_SECRET,
+      DASHBOARD_ALLOWED_HOSTS: "localhost, 127.0.0.1, Dashboard.Internal"
+    });
+    expect(custom.allowedHosts).toEqual(["localhost", "127.0.0.1", "dashboard.internal"]);
+  });
 });
+
+function rawSocketGet(port, reqPath, rawHostLine) {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port }, () => {
+      const hostPart = rawHostLine === null ? "" : `${rawHostLine}\r\n`;
+      socket.write(`GET ${reqPath} HTTP/1.1\r\n${hostPart}Connection: close\r\n\r\n`);
+    });
+    let data = "";
+    socket.on("data", (chunk) => {
+      data += chunk.toString("utf8");
+    });
+    socket.on("end", () => {
+      const statusLine = data.split("\r\n")[0] ?? "";
+      const match = /HTTP\/1\.[01]\s+(\d{3})/.exec(statusLine);
+      resolve({ status: match ? Number(match[1]) : 0, body: data });
+    });
+    socket.on("error", reject);
+  });
+}
+
+function rawGetWithHost(port, reqPath, hostHeader) {
+  return new Promise((resolve, reject) => {
+    const headers = {};
+    if (hostHeader !== undefined) {
+      headers.Host = hostHeader;
+    }
+    const req = http.request(
+      { hostname: "127.0.0.1", port, path: reqPath, method: "GET", headers },
+      (res) => {
+        let body = "";
+        res.on("data", (chunk) => {
+          body += chunk.toString("utf8");
+        });
+        res.on("end", () => resolve({ status: res.statusCode, body }));
+      }
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
 
 describe("input validation", () => {
   it("validates amountRupees (1..100000 integer), scenario, and unknown fields", () => {
@@ -389,5 +454,152 @@ describe("dashboard HTTP API, SSE client cap, and secret isolation", () => {
       expect(digits13Plus.test(ref)).toBe(false);
       expect(digits13Plus.test(ref.replace(/[ -]/g, ""))).toBe(false);
     }
+  });
+
+  it("allows loopback and Docker service Host headers and rejects unknown/malformed Host headers (DNS rebinding)", async () => {
+    expect(isAllowedHost("localhost:3001")).toBe(true);
+    expect(isAllowedHost("LOCALHOST")).toBe(true);
+    expect(isAllowedHost("127.0.0.1:3001")).toBe(true);
+    expect(isAllowedHost("[::1]:3001")).toBe(true);
+    expect(isAllowedHost("dashboard:3001")).toBe(true);
+    expect(isAllowedHost("dashboard")).toBe(true);
+    expect(isAllowedHost("evil.example:3001")).toBe(false);
+    expect(isAllowedHost("127.0.0.1.nip.io:3001")).toBe(false);
+    expect(isAllowedHost("localhost@evil.example")).toBe(false);
+    expect(isAllowedHost("localhost:99999")).toBe(false);
+    expect(isAllowedHost("localhost.")).toBe(false);
+    expect(isAllowedHost("localhost, evil.example")).toBe(false);
+    expect(isAllowedHost("")).toBe(false);
+    expect(isAllowedHost(undefined)).toBe(false);
+
+    await boot();
+    const port = server.address().port;
+
+    for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `dashboard:${port}`]) {
+      const res = await rawGetWithHost(port, "/health", host);
+      expect(res.status).toBe(200);
+    }
+    for (const badHost of ["evil.example", `evil.example:${port}`, "127.0.0.1.nip.io", "localhost@evil.example"]) {
+      const res = await rawGetWithHost(port, "/health", badHost);
+      expect(res.status, `badHost=${badHost}`).toBe(403);
+      expect(res.body).toContain("INVALID_HOST");
+      const sseRes = await rawGetWithHost(port, "/api/stream", badHost);
+      expect(sseRes.status, `sse badHost=${badHost}`).toBe(403);
+    }
+    // Verify truly empty Host header over raw TCP (node:http fills in hostname:port if empty)
+    const emptyHostRes = await rawSocketGet(port, "/health", "Host: ");
+    expect([400, 403]).toContain(emptyHostRes.status);
+    const missingHostRes = await rawSocketGet(port, "/health", null);
+    expect([400, 403]).toContain(missingHostRes.status);
+  });
+
+  it("polls upstream at pollIntervalMs (~3000 ms default), not every 1000 ms", async () => {
+    let paymentListCalls = 0;
+    const countingFetch = async (targetUrl) => {
+      if (targetUrl.includes("/v1/payments?limit=")) {
+        paymentListCalls++;
+        return { ok: true, status: 200, json: async () => ({ data: [] }) };
+      }
+      if (targetUrl.endsWith("/events")) {
+        return { ok: true, status: 200, json: async () => ({ events: [] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    ctx = createDashboardApp({
+      config: makeConfig({ pollIntervalMs: undefined }),
+      merchantState: { merchantId: MERCHANT_ID, apiKey: SECRET_KEY },
+      fetchFn: countingFetch,
+      readBalancesFn: async () => ({ clearingPaise: 0, merchantPaise: 0, feesPaise: 0 })
+    });
+    server = await new Promise((resolve) => {
+      const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    url = `http://127.0.0.1:${server.address().port}`;
+
+    const client = await openSse(`${url}/api/stream`);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(paymentListCalls).toBe(1); // initial snapshot
+
+    // After 2.2 s, a 1 s poller would have fired 2+ extra polls; a 3 s poller must have fired 0
+    await new Promise((r) => setTimeout(r, 2200));
+    expect(paymentListCalls).toBe(1);
+
+    // After ~3.5 s total, the 3 s poller should have fired exactly 1 scheduled poll
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(paymentListCalls).toBe(2);
+
+    client.close();
+  });
+
+  it("returns 429 (not 502) and forwards numeric Retry-After when payments rate-limits requests", async () => {
+    let force429 = "";
+    const rlFetch = async (targetUrl, opts = {}) => {
+      if (force429 === "create" && targetUrl.endsWith("/v1/payments") && opts.method === "POST") {
+        return { ok: false, status: 429, headers: new Headers({ "Retry-After": "12" }), json: async () => ({}) };
+      }
+      if (force429 === "confirm" && targetUrl.includes("/confirm")) {
+        return { ok: false, status: 429, headers: new Headers({ "Retry-After": "bad" }), json: async () => ({}) };
+      }
+      if (force429 === "capture" && targetUrl.includes("/capture")) {
+        return { ok: false, status: 429, headers: new Headers({ "Retry-After": "5" }), json: async () => ({}) };
+      }
+      if (force429 === "refund" && targetUrl.includes("/refunds")) {
+        return { ok: false, status: 429, headers: new Headers(), json: async () => ({}) };
+      }
+      if (targetUrl.endsWith("/v1/payments") && opts.method === "POST") {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            id: "22222222-2222-4222-8222-222222222222",
+            status: "created",
+            amountPaise: 10_000,
+            currency: "INR",
+            createdAt: "2026-12-20T10:00:00.000Z"
+          })
+        };
+      }
+      return { ok: false, status: 500, json: async () => ({}) };
+    };
+
+    ctx = createDashboardApp({
+      config: makeConfig(),
+      merchantState: { merchantId: MERCHANT_ID, apiKey: SECRET_KEY },
+      fetchFn: rlFetch,
+      readBalancesFn: async () => ({ clearingPaise: 0, merchantPaise: 0, feesPaise: 0 })
+    });
+    server = await new Promise((resolve) => {
+      const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    url = `http://127.0.0.1:${server.address().port}`;
+
+    force429 = "create";
+    const r1 = await fetch(`${url}/api/payments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amountRupees: 100, scenario: "success" })
+    });
+    expect(r1.status).toBe(429);
+    expect(r1.headers.get("retry-after")).toBe("12");
+    expect((await r1.json()).code).toBe("RATE_LIMIT_EXCEEDED");
+
+    force429 = "confirm";
+    const r2 = await fetch(`${url}/api/payments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amountRupees: 100, scenario: "success" })
+    });
+    expect(r2.status).toBe(429);
+    expect(r2.headers.get("retry-after")).toBeNull();
+
+    force429 = "capture";
+    const r3 = await fetch(`${url}/api/payments/22222222-2222-4222-8222-222222222222/capture`, { method: "POST" });
+    expect(r3.status).toBe(429);
+    expect(r3.headers.get("retry-after")).toBe("5");
+
+    force429 = "refund";
+    const r4 = await fetch(`${url}/api/payments/22222222-2222-4222-8222-222222222222/refund`, { method: "POST" });
+    expect(r4.status).toBe(429);
   });
 });
