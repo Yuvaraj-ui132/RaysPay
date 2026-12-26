@@ -3,9 +3,40 @@ import path from "node:path";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
-import { ALLOWED_SCENARIOS } from "./config.js";
+import { ALLOWED_SCENARIOS, DEFAULT_ALLOWED_HOSTS } from "./config.js";
 import { createDiffTracker } from "./diff.js";
 import { readLedgerBalances } from "./ledger.js";
+
+const HOST_IPV6_RE = /^\[([0-9a-fA-F:]+)\](?::([1-9]\d{0,4}))?$/;
+const HOST_NAME_RE = /^([A-Za-z0-9.-]+)(?::([1-9]\d{0,4}))?$/;
+
+export function isAllowedHost(hostHeader, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
+  if (typeof hostHeader !== "string" || hostHeader.length === 0 || hostHeader.length > 255) {
+    return false;
+  }
+  let hostname;
+  let portStr;
+  if (hostHeader.startsWith("[")) {
+    const match = HOST_IPV6_RE.exec(hostHeader);
+    if (!match) return false;
+    hostname = match[1].toLowerCase();
+    portStr = match[2];
+  } else {
+    const match = HOST_NAME_RE.exec(hostHeader);
+    if (!match) return false;
+    hostname = match[1].toLowerCase();
+    if (hostname.endsWith(".")) return false;
+    portStr = match[2];
+  }
+  if (portStr !== undefined) {
+    const port = Number(portStr);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  }
+  const normalized = allowedHosts instanceof Set
+    ? allowedHosts
+    : new Set(allowedHosts.map((h) => String(h).trim().toLowerCase().replace(/^\[|\]$/g, "")));
+  return normalized.has(hostname);
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MIN_RUPEES = 1;
@@ -37,6 +68,14 @@ export function validateCreatePaymentBody(body) {
 
 export function isValidUuid(value) {
   return typeof value === "string" && UUID_RE.test(value);
+}
+
+function forwardRateLimit(upstream, res) {
+  const retryAfter = upstream.headers?.get?.("retry-after");
+  if (retryAfter && /^\d+$/.test(retryAfter.trim())) {
+    res.setHeader("Retry-After", retryAfter.trim());
+  }
+  return sendError(res, 429, "RATE_LIMIT_EXCEEDED", "Payments service rate limit exceeded; please retry shortly");
 }
 
 function sendError(res, status, code, message) {
@@ -77,6 +116,18 @@ export function createDashboardApp({
 }) {
   const app = express();
   app.disable("x-powered-by");
+
+  const allowedHostSet = new Set(
+    (config.allowedHosts ?? DEFAULT_ALLOWED_HOSTS).map((h) =>
+      String(h).trim().toLowerCase().replace(/^\[|\]$/g, "")
+    )
+  );
+  app.use((req, res, next) => {
+    if (!isAllowedHost(req.headers.host, allowedHostSet)) {
+      return sendError(res, 403, "INVALID_HOST", "Forbidden host header");
+    }
+    return next();
+  });
 
   app.use(
     helmet({
@@ -192,7 +243,7 @@ export function createDashboardApp({
     if (!pollTimer) {
       pollTimer = setInterval(() => {
         void pollOnce();
-      }, config.pollIntervalMs ?? 1000);
+      }, config.pollIntervalMs ?? 3000);
     }
     if (!keepAliveTimer) {
       keepAliveTimer = setInterval(() => {
@@ -252,6 +303,9 @@ export function createDashboardApp({
         signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
       });
 
+      if (createRes.status === 429) {
+        return forwardRateLimit(createRes, res);
+      }
       if (createRes.status !== 201) {
         return sendError(res, 502, "UPSTREAM_ERROR", "Could not create payment");
       }
@@ -268,6 +322,9 @@ export function createDashboardApp({
         signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
       });
 
+      if (confirmRes.status === 429) {
+        return forwardRateLimit(confirmRes, res);
+      }
       if (confirmRes.status !== 202) {
         return sendError(res, 502, "UPSTREAM_ERROR", "Payment created but authorization request failed");
       }
@@ -295,6 +352,9 @@ export function createDashboardApp({
         signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
       });
 
+      if (upstream.status === 429) {
+        return forwardRateLimit(upstream, res);
+      }
       if (upstream.status === 404) {
         return sendError(res, 404, "NOT_FOUND", "Payment not found");
       }
@@ -337,6 +397,9 @@ export function createDashboardApp({
         signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
       });
 
+      if (upstream.status === 429) {
+        return forwardRateLimit(upstream, res);
+      }
       if (upstream.status === 404) {
         return sendError(res, 404, "NOT_FOUND", "Payment not found");
       }
