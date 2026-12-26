@@ -237,13 +237,19 @@ Run the local test suites and platform checks:
 
 ```sh
 # Dashboard tests (17 passed across 2 files in CI) + production build
-cd services/dashboard && npm ci && npm test && npm run build
+cd services/dashboard
+npm ci
+npm test
+npm run build
 
 # Merchant receiver tests (4 passed in 1 file in CI)
-cd services/merchant-receiver && npm ci && npm test
+cd services/merchant-receiver
+npm ci
+npm test
 
 # Full Compose end-to-end flow (uses infra/docker-compose.e2e.yml short timings without changing demo defaults; 12 PASS checks in CI)
-docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.e2e.yml up -d --wait && node scripts/e2e-payment-flow.mjs
+docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.e2e.yml up -d --wait
+node scripts/e2e-payment-flow.mjs
 ```
 
 ### Screens
