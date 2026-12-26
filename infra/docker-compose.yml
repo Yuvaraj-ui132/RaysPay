@@ -6,9 +6,10 @@ name: rayspay
 x-images:
   postgres: &postgres_image pgvector/pgvector:0.8.7-pg16
   ledger: &ledger_image ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1
-  rays-payments: &rays_payments_image ghcr.io/yuvaraj-ui132/rays-payments:v0.1.0
-  rays-simulator: &rays_simulator_image ghcr.io/yuvaraj-ui132/rays-simulator:v0.1.0
-  hookmend: &hookmend_image ghcr.io/yuvaraj-ui132/hookmend:v1.0.0
+  rays-payments: &rays_payments_image ghcr.io/yuvaraj-ui132/rays-payments:v0.3.1
+  rays-simulator: &rays_simulator_image ghcr.io/yuvaraj-ui132/rays-simulator:v0.3.1
+  rays-checkout: &rays_checkout_image ghcr.io/yuvaraj-ui132/rays-checkout:v0.3.1
+  hookmend: &hookmend_image ghcr.io/yuvaraj-ui132/hookmend:v2.1.1
   mongo: &mongo_image mongo:7.0.50
   redis: &redis_image redis:7.4.12-alpine
 
@@ -192,6 +193,8 @@ services:
       PAYMENTS_PROCESSOR_SECRET: ${PAYMENTS_PROCESSOR_SECRET}
       SIMULATOR_BASE_URL: http://simulator:8082
       SIMULATOR_SHARED_SECRET: ${SIMULATOR_SHARED_SECRET}
+      CHECKOUT_BASE_URL: ${CHECKOUT_BASE_URL:-http://127.0.0.1:3002}
+      CHECKOUT_INTERNAL_SECRET: ${CHECKOUT_INTERNAL_SECRET}
       HOOKMEND_BASE_URL: http://hookmend:3000
       HOOKMEND_ADMIN_TOKEN: ${HOOKMEND_ADMIN_TOKEN}
       HOOKMEND_INGEST_SECRET: ${RAYSPAY_INGEST_SECRET}
@@ -212,6 +215,27 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
+
+  checkout:
+    image: *rays_checkout_image
+    restart: unless-stopped
+    depends_on:
+      payments:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CHECKOUT_PORT:-3002}:3002"
+    environment:
+      PORT: 3002
+      PAYMENTS_BASE_URL: http://payments:8080
+      CHECKOUT_INTERNAL_SECRET: ${CHECKOUT_INTERNAL_SECRET}
+      CHECKOUT_BASE_URL: ${CHECKOUT_BASE_URL:-http://127.0.0.1:3002}
+      CHECKOUT_PUBLIC_BASE_URL: ${CHECKOUT_BASE_URL:-http://127.0.0.1:3002}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
 
   dashboard:
     build:

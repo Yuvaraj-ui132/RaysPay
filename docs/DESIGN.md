@@ -2,9 +2,9 @@
 
 Rayspay is a **test-mode-only** payment platform with **fake money**. It combines three separate repositories through Docker Compose, paired with a demo merchant receiver and a live dashboard:
 
-- **[Rays](https://github.com/Yuvaraj-ui132/Rays)** — payments gateway (`rays-payments:v0.1.0`) and fake bank simulator (`rays-simulator:v0.1.0`).
+- **[Rays](https://github.com/Yuvaraj-ui132/Rays)** — payments gateway (`rays-payments:v0.3.1`), fake bank simulator (`rays-simulator:v0.3.1`), and hosted checkout (`rays-checkout:v0.3.1`).
 - **[LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard)** — double-entry ledger (`ledgerguard:v1.0.1`).
-- **[hookmend](https://github.com/Yuvaraj-ui132/hookmend)** — webhook delivery gateway (`hookmend:v1.0.0`).
+- **[hookmend](https://github.com/Yuvaraj-ui132/hookmend)** — webhook delivery gateway (`hookmend:v2.1.1`).
 
 It never handles real card numbers or bank details.
 
@@ -24,10 +24,11 @@ Non-goals
 
 | Part | Repo | Pinned version | Role |
 | --- | --- | --- | --- |
-| Payments gateway | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-payments:v0.1.0` | `/v1` API, API keys, state machine, idempotency, LedgerGuard client, outbox relay (`OUTBOX_RELAY_ENABLED=true`). |
-| Bank simulator | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-simulator:v0.1.0` | Runs test scenarios and sends HMAC-signed authorization callbacks to `payments`. |
+| Payments gateway | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-payments:v0.3.1` | `/v1` API, API keys, state machine, idempotency, fees, admin/audit APIs, LedgerGuard client, outbox relay (`OUTBOX_RELAY_ENABLED=true`). |
+| Bank simulator | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-simulator:v0.3.1` | Runs test scenarios and sends HMAC-signed authorization callbacks to `payments`. |
+| Hosted checkout | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-checkout:v0.3.1` | Customer-facing sandbox checkout page (`127.0.0.1:3002`), talking to `payments` via `CHECKOUT_INTERNAL_SECRET` HMAC. |
 | Ledger | [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard) | `ledgerguard:v1.0.1` | Balanced double-entry journals, append-only entries, two-step reversals. |
-| Webhook gateway | [hookmend](https://github.com/Yuvaraj-ui132/hookmend) | `hookmend:v1.0.0` | Ingests outbox events, deduplicates, signs, and delivers webhooks with retries. |
+| Webhook gateway | [hookmend](https://github.com/Yuvaraj-ui132/hookmend) | `hookmend:v2.1.1` | Ingests outbox events, validates per-merchant Draft-07 schemas, deduplicates, signs, and delivers webhooks with retries. |
 | Merchant receiver | This repo | `services/merchant-receiver` | Demo target endpoint that verifies hookmend HMAC signatures and holds recent events in memory. |
 | Live dashboard | This repo | `services/dashboard` | Express 5 BFF + React/Vite UI polling services every ~1 s over SSE while a browser is connected. |
 
@@ -59,7 +60,7 @@ See [docs/WEBHOOKS.md](./WEBHOOKS.md) and [docs/DASHBOARD.md](./DASHBOARD.md).
 - All external container images are pinned to exact release tags in `x-images` in [infra/docker-compose.yml](../infra/docker-compose.yml) (no `latest` tags).
 - `ALLOW_PRIVATE_DOWNSTREAM=true` (on `hookmend`) and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` (on `payments`) are set **only** for this local isolated Compose demo so webhooks can reach `http://merchant-receiver:4001`.
 - The dashboard enforces a strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'`) and keeps the demo merchant API key strictly on the server.
-- Secrets come from `.env` (git-ignored, generated locally by `scripts/gen-dev-secrets.{sh,ps1}`).
+- Secrets come from `.env` (git-ignored, generated locally by `scripts/gen-dev-secrets.{sh,ps1}`, >= 32 random bytes per secret — `Rays v0.3.1` rejects blanks, values `< 32` bytes, `change-me`, `replace_with_*`, and `example`/`placeholder`).
 - CI runs `Repo Hygiene`, `Dashboard Tests`, `Merchant Receiver Tests`, `End-to-End Payment Flow`, and `CodeQL` (`javascript-typescript`) with pinned action SHAs and read-only default permissions.
 
 ## 6. Verification
