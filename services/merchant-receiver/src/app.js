@@ -3,6 +3,43 @@ import http from "node:http";
 
 const SIG_RE = /^sha256=[0-9a-f]{64}$/;
 const MAX_BODY_BYTES = 1024 * 1024;
+const HOST_IPV6_RE = /^\[([0-9a-fA-F:]+)\](?::([1-9]\d{0,4}))?$/;
+const HOST_NAME_RE = /^([A-Za-z0-9.-]+)(?::([1-9]\d{0,4}))?$/;
+
+export const DEFAULT_ALLOWED_HOSTS = Object.freeze([
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "merchant-receiver"
+]);
+
+export function isAllowedHost(hostHeader, allowedHosts = DEFAULT_ALLOWED_HOSTS) {
+  if (typeof hostHeader !== "string" || hostHeader.length === 0 || hostHeader.length > 255) {
+    return false;
+  }
+  let hostname;
+  let portStr;
+  if (hostHeader.startsWith("[")) {
+    const match = HOST_IPV6_RE.exec(hostHeader);
+    if (!match) return false;
+    hostname = match[1].toLowerCase();
+    portStr = match[2];
+  } else {
+    const match = HOST_NAME_RE.exec(hostHeader);
+    if (!match) return false;
+    hostname = match[1].toLowerCase();
+    if (hostname.endsWith(".")) return false;
+    portStr = match[2];
+  }
+  if (portStr !== undefined) {
+    const port = Number(portStr);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  }
+  const normalized = allowedHosts instanceof Set
+    ? allowedHosts
+    : new Set(allowedHosts.map((h) => String(h).trim().toLowerCase().replace(/^\[|\]$/g, "")));
+  return normalized.has(hostname);
+}
 
 export function signOutgoing(secret, timestampMs, eventId, rawBodyBuffer) {
   const mac = createHmac("sha256", secret);
@@ -75,6 +112,7 @@ export function createReceiverServer({
   signingSecret,
   maxEvents = 1000,
   toleranceMs = 300_000,
+  allowedHosts = DEFAULT_ALLOWED_HOSTS,
   now = Date.now
 }) {
   if (!signingSecret || signingSecret.length < 24 || signingSecret.toLowerCase() === "change-me") {
@@ -83,10 +121,16 @@ export function createReceiverServer({
   if (!Number.isInteger(maxEvents) || maxEvents < 1) {
     throw new Error("RECEIVER_MAX_EVENTS must be an integer >= 1");
   }
+  const allowedHostSet = new Set(
+    allowedHosts.map((h) => String(h).trim().toLowerCase().replace(/^\[|\]$/g, ""))
+  );
 
   const events = [];
 
   const server = http.createServer(async (req, res) => {
+    if (!isAllowedHost(req.headers.host, allowedHostSet)) {
+      return sendJson(res, 403, { code: "INVALID_HOST", message: "Forbidden host header" });
+    }
     const urlPath = (req.url ?? "/").split("?")[0];
 
     if (req.method === "GET" && urlPath === "/health") {
