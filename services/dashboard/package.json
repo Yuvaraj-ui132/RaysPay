@@ -5,7 +5,7 @@
   "description": "Local live demo dashboard for Rayspay (TEST MODE ONLY, fake money).",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "vite",
