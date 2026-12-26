@@ -1,0 +1,26 @@
+# E2E timing override — keeps demo defaults in infra/docker-compose.yml unchanged.
+# Literal values (no ${...}) ensure .env cannot silently override these timings.
+# Usage:
+#   docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.e2e.yml up -d --wait
+#   node scripts/e2e-payment-flow.mjs
+services:
+  simulator:
+    environment:
+      SIMULATOR_SEED: "ci-e2e-fixed-seed-2026"
+      SIMULATOR_DELAY_SUCCESS_MS: "200"
+      SIMULATOR_DELAY_INSUFFICIENT_FUNDS_MS: "200"
+      SIMULATOR_DELAY_BANK_TIMEOUT_MS: "1500"
+      SIMULATOR_DELAY_LATE_CALLBACK_MS: "1200"
+      SIMULATOR_DELAY_DUPLICATE_GAP_MS: "200"
+      SIMULATOR_DELAY_OUT_OF_ORDER_GAP_MS: "250"
+
+  payments:
+    environment:
+      OUTBOX_RELAY_INTERVAL_MS: "200"
+      OUTBOX_RELAY_BACKOFF_BASE_MS: "200"
+      OUTBOX_RELAY_BACKOFF_MAX_MS: "1000"
+
+  hookmend:
+    environment:
+      PROCESS_EVENT_BACKOFF_BASE_MS: "200"
+      PROCESS_EVENT_BACKOFF_MAX_MS: "1000"

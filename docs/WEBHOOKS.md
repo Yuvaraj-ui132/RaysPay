@@ -1,6 +1,6 @@
-# Merchant Webhooks (`hookmend v1.0.0`)
+# Merchant Webhooks (`hookmend v2.1.1`)
 
-> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.1.0` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v1.0.0` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
+> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.3.1` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v2.1.1` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
 
 See [docs/WEBHOOKS.md in Rays](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/WEBHOOKS.md) for the gateway-side webhook contract as well.
 
@@ -17,7 +17,7 @@ curl -sS -X POST http://127.0.0.1:8080/v1/webhook-endpoints \
 ```
 
 - **URL rules:** `https://` only unless `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` (local demo stack only), no embedded credentials, no `#fragment`, max `2048` characters, and checked by `RealCardDataGuard`.
-- **Backing source:** `rays-payments` creates or updates a `hookmend` source with slug `m-<merchantId>` (`38` chars, fitting hookmend `v1.0.0`'s 41-char limit), adapter `generic-hmac`, and shared env var name `RAYSPAY_INGEST_SECRET`.
+- **Backing source:** `rays-payments` creates or updates a `hookmend` source with slug `m-<merchantId>` (`38` chars, fitting hookmend's 41-char limit), adapter `generic-hmac`, and shared env var name `RAYSPAY_INGEST_SECRET`. It also provisions Draft-07 JSON Schemas on hookmend via `POST /api/schemas` (`409 SCHEMA_EXISTS` treated as success) and records `schema_status` / `schema_last_error`.
 - **Manage:** `GET /v1/webhook-endpoints` lists caller endpoints; `DELETE /v1/webhook-endpoints/{id}` soft-deactivates the endpoint and its hookmend source.
 
 ## 2. Event Types & Example Payloads
@@ -113,6 +113,6 @@ boolean verify(String secret, String tsMs, String eventId, byte[] rawBody, Strin
 ## 5. Sandbox Limits (v1)
 
 > **WARNING — LOCAL DEMO ONLY.**
-> - **One shared outgoing signing secret:** Hookmend `v1.0.0` uses a single global `OUTGOING_SIGNING_SECRET` for all merchants (per-merchant outgoing secrets require a future hookmend feature).
-> - **One shared ingest secret env var:** All merchant sources share `RAYSPAY_INGEST_SECRET`.
+> - **One shared outgoing signing secret in Rays:** `hookmend v2.1.1` supports optional per-source outgoing secrets (`OUTGOING_SECRETS_KEY`), but `rays-payments:v0.3.1` (`HookmendClient.upsertMerchantSource`) does not send `generateOutgoingSecret` yet, so merchants created by Rays still share the global `OUTGOING_SIGNING_SECRET`.
+> - **One shared ingest secret env var:** All merchant sources created by Rays share `RAYSPAY_INGEST_SECRET`.
 > - **`ALLOW_PRIVATE_DOWNSTREAM=true` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true`** are enabled **only** in the local Docker Compose demo stack so hookmend can deliver to `http://merchant-receiver:4001`. **Never enable either setting on a public deployment.**
