@@ -33,6 +33,9 @@ jobs:
       - name: Run end-to-end payment flow check
         run: node scripts/e2e-payment-flow.mjs
 
+      - name: Run LedgerGuard DB privilege and reversal precedent checks
+        run: node scripts/test-ledger-db-privileges.mjs
+
       - name: Run demo script
         run: node scripts/demo.mjs
 

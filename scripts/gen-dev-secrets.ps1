@@ -21,6 +21,11 @@ while ($auditSecret -eq $jwtSecret) {
     $auditSecret = New-RandomHex 32
 }
 $dbPassword = New-RandomHex 24
+$ledgerMigratorPassword = New-RandomHex 24
+$ledgerAppPassword = New-RandomHex 24
+while ($ledgerAppPassword -eq $ledgerMigratorPassword) {
+    $ledgerAppPassword = New-RandomHex 24
+}
 $paymentsDbPassword = New-RandomHex 24
 $paymentsAdminToken = New-RandomHex 32
 $paymentsProcessorSecret = New-RandomHex 32
@@ -48,6 +53,10 @@ LEDGER_BASE_URL=http://127.0.0.1:8081
 POSTGRES_DB=rayspay_ledger_test
 POSTGRES_USER=rayspay_ledger
 POSTGRES_PASSWORD=$dbPassword
+LEDGER_MIGRATOR_USER=ledgerguard_migrator
+LEDGER_MIGRATOR_PASSWORD=$ledgerMigratorPassword
+LEDGER_APP_USER=ledgerguard_app
+LEDGER_APP_PASSWORD=$ledgerAppPassword
 
 JWT_SECRET=$jwtSecret
 AUDIT_HMAC_SECRET=$auditSecret
