@@ -1,6 +1,6 @@
-# Merchant Webhooks (`hookmend v2.1.1`)
+# Merchant Webhooks (`hookmend v2.1.2`)
 
-> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.3.1` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v2.1.1` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
+> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.3.2` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
 
 See [docs/WEBHOOKS.md in Rays](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/WEBHOOKS.md) for the gateway-side webhook contract as well.
 
@@ -113,6 +113,6 @@ boolean verify(String secret, String tsMs, String eventId, byte[] rawBody, Strin
 ## 5. Sandbox Limits (v1)
 
 > **WARNING — LOCAL DEMO ONLY.**
-> - **One shared outgoing signing secret in Rays:** `hookmend v2.1.1` supports optional per-source outgoing secrets (`OUTGOING_SECRETS_KEY`), but `rays-payments:v0.3.1` (`HookmendClient.upsertMerchantSource`) does not send `generateOutgoingSecret` yet, so merchants created by Rays still share the global `OUTGOING_SIGNING_SECRET`.
+> - **One shared outgoing signing secret in Rays:** `hookmend v2.1.2` supports optional per-source outgoing secrets (`OUTGOING_SECRETS_KEY`), but `rays-payments:v0.3.2` (`HookmendClient.upsertMerchantSource`) does not send `generateOutgoingSecret` yet, so merchants created by Rays still share the global `OUTGOING_SIGNING_SECRET`.
 > - **One shared ingest secret env var:** All merchant sources created by Rays share `RAYSPAY_INGEST_SECRET`.
 > - **`ALLOW_PRIVATE_DOWNSTREAM=true` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true`** are enabled **only** in the local Docker Compose demo stack so hookmend can deliver to `http://merchant-receiver:4001`. **Never enable either setting on a public deployment.**

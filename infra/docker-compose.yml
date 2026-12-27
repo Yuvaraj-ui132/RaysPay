@@ -5,11 +5,11 @@ name: rayspay
 # and run `docker compose --env-file .env -f infra/docker-compose.yml up -d --wait`.
 x-images:
   postgres: &postgres_image pgvector/pgvector:0.8.7-pg16
-  ledger: &ledger_image ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1
-  rays-payments: &rays_payments_image ghcr.io/yuvaraj-ui132/rays-payments:v0.3.1
-  rays-simulator: &rays_simulator_image ghcr.io/yuvaraj-ui132/rays-simulator:v0.3.1
-  rays-checkout: &rays_checkout_image ghcr.io/yuvaraj-ui132/rays-checkout:v0.3.1
-  hookmend: &hookmend_image ghcr.io/yuvaraj-ui132/hookmend:v2.1.1
+  ledger: &ledger_image ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.2
+  rays-payments: &rays_payments_image ghcr.io/yuvaraj-ui132/rays-payments:v0.3.2
+  rays-simulator: &rays_simulator_image ghcr.io/yuvaraj-ui132/rays-simulator:v0.3.2
+  rays-checkout: &rays_checkout_image ghcr.io/yuvaraj-ui132/rays-checkout:v0.3.2
+  hookmend: &hookmend_image ghcr.io/yuvaraj-ui132/hookmend:v2.1.2
   mongo: &mongo_image mongo:7.0.50
   redis: &redis_image redis:7.4.12-alpine
 

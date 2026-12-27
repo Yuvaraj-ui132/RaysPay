@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- **Docker** and **Docker Compose v2** (allocate roughly **1.5 GB+ extra RAM** for the full stack including MongoDB 7 `rs0`, Redis 7, `hookmend v2.1.1`, `ledgerguard v1.0.1`, `rays-payments v0.3.1`, `rays-simulator v0.3.1`, `rays-checkout v0.3.1`, `merchant-receiver`, and `dashboard`)
+- **Docker** and **Docker Compose v2** (allocate roughly **1.5 GB+ extra RAM** for the full stack including MongoDB 7 `rs0`, Redis 7, `hookmend v2.1.2`, `ledgerguard v1.0.2`, `rays-payments v0.3.2`, `rays-simulator v0.3.2`, `rays-checkout v0.3.2`, `merchant-receiver`, and `dashboard`)
 - **Node.js 20+**
 
 > **WARNING — LOCAL DEMO STACK ONLY.** `infra/docker-compose.yml` sets `ALLOW_PRIVATE_DOWNSTREAM=true` on `hookmend` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` on `payments` so the demo can deliver webhooks to `http://merchant-receiver:4001`. **Never enable either flag on a public deployment.**
@@ -33,11 +33,11 @@ docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
 
 Pinned images pulled from GHCR / Docker Hub (defined in the `x-images` block at the top of `infra/docker-compose.yml`):
 
-- `ghcr.io/yuvaraj-ui132/rays-payments:v0.3.1` — listens on `http://127.0.0.1:8080` (`PAYMENTS_PORT`), with `OUTBOX_RELAY_ENABLED=true`.
-- `ghcr.io/yuvaraj-ui132/rays-simulator:v0.3.1` — internal to the Docker network only.
-- `ghcr.io/yuvaraj-ui132/rays-checkout:v0.3.1` — listens on `http://127.0.0.1:3002` (`CHECKOUT_PORT`), health endpoint `/health`.
-- `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.1` — listens on `http://127.0.0.1:8081` (`LEDGER_PORT`), with Kafka, AI triage, and `/api/v1/dev/token` disabled.
-- `ghcr.io/yuvaraj-ui132/hookmend:v2.1.1` — internal to the Docker network only.
+- `ghcr.io/yuvaraj-ui132/rays-payments:v0.3.2` — listens on `http://127.0.0.1:8080` (`PAYMENTS_PORT`), with `OUTBOX_RELAY_ENABLED=true`.
+- `ghcr.io/yuvaraj-ui132/rays-simulator:v0.3.2` — internal to the Docker network only.
+- `ghcr.io/yuvaraj-ui132/rays-checkout:v0.3.2` — listens on `http://127.0.0.1:3002` (`CHECKOUT_PORT`), health endpoint `/health`.
+- `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.2` — listens on `http://127.0.0.1:8081` (`LEDGER_PORT`), with Kafka, AI triage, and `/api/v1/dev/token` disabled.
+- `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` — internal to the Docker network only.
 - `pgvector/pgvector:0.8.7-pg16`, `mongo:7.0.50`, `redis:7.4.12-alpine` — internal data stores.
 
 Built locally from this repo:
