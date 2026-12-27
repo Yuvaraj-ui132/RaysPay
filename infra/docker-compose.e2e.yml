@@ -16,9 +16,9 @@ services:
 
   payments:
     environment:
-      OUTBOX_RELAY_INTERVAL_MS: "200"
-      OUTBOX_RELAY_BACKOFF_BASE_MS: "200"
-      OUTBOX_RELAY_BACKOFF_MAX_MS: "1000"
+      OUTBOX_RELAY_INTERVAL_MS: "250"
+      OUTBOX_RELAY_BACKOFF_BASE_MS: "500"
+      OUTBOX_RELAY_BACKOFF_MAX_MS: "5000"
 
   hookmend:
     environment:
