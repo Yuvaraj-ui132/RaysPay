@@ -175,8 +175,15 @@ describe("App component", () => {
         currency: "INR",
         createdAt: "2026-12-20T10:00:00.000Z"
       });
-      es.emit("balances", { clearingPaise: 0, merchantPaise: 0, feesPaise: 0 });
+      es.emit("balances", { merchantPaise: 9_800, currency: "INR", asOf: "2026-12-27T06:00:00Z", unavailable: false });
     });
+
+    // Only merchant payable balance is rendered; global clearing/fee cards are removed
+    expect(screen.getByText("Merchant payable")).toBeTruthy();
+    expect(screen.queryByText("Clearing account")).toBeNull();
+    expect(screen.queryByText("Platform fees")).toBeNull();
+    expect(screen.queryByText(/RAYSPAY-CLEARING/)).toBeNull();
+    expect(screen.queryByText(/RAYSPAY-FEES/)).toBeNull();
 
     // Open New payment modal and verify scenarios + no card inputs
     fireEvent.click(screen.getByRole("button", { name: /New payment/i }));
@@ -221,5 +228,28 @@ describe("App component", () => {
     fireEvent.click(screen.getByRole("button", { name: "Switch to light mode" }));
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect(screen.getByAltText("Rayspay").getAttribute("src")).toContain("rayspay-logo-light");
+  });
+
+  it("shows 'Balance unavailable' instead of zero or stale amount when balances fail", () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    render(<App />);
+    const es = MockEventSource.instances[0];
+
+    act(() => {
+      es.emit("balances", { merchantPaise: 9_800, currency: "INR", asOf: "t1", unavailable: false });
+    });
+    expect(screen.queryByText("Balance unavailable")).toBeNull();
+
+    act(() => {
+      es.emit("balances", { merchantPaise: null, currency: "INR", asOf: null, unavailable: true });
+    });
+    expect(screen.getByText("Balance unavailable")).toBeTruthy();
+    expect(screen.getByTestId("merchant-balance").textContent).not.toContain("Rs 0.00");
+    expect(screen.getByTestId("merchant-balance").textContent).not.toContain("Rs 98.00");
+
+    act(() => {
+      es.emit("balances", { merchantPaise: 19_600, currency: "INR", asOf: "t2", unavailable: false });
+    });
+    expect(screen.queryByText("Balance unavailable")).toBeNull();
   });
 });

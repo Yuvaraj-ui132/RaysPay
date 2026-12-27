@@ -5,7 +5,7 @@ import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { ALLOWED_SCENARIOS, DEFAULT_ALLOWED_HOSTS } from "./config.js";
 import { createDiffTracker } from "./diff.js";
-import { readLedgerBalances } from "./ledger.js";
+import { readMerchantBalance } from "./ledger.js";
 
 const HOST_IPV6_RE = /^\[([0-9a-fA-F:]+)\](?::([1-9]\d{0,4}))?$/;
 const HOST_NAME_RE = /^([A-Za-z0-9.-]+)(?::([1-9]\d{0,4}))?$/;
@@ -112,7 +112,8 @@ export function createDashboardApp({
   merchantState,
   staticDir = null,
   fetchFn = globalThis.fetch,
-  readBalancesFn = readLedgerBalances
+  readBalancesFn = readMerchantBalance,
+  nowFn = Date.now
 }) {
   const app = express();
   app.disable("x-powered-by");
@@ -168,27 +169,62 @@ export function createDashboardApp({
   // In-memory SSE client pool & snapshot state
   const clients = new Set();
   const diffTracker = createDiffTracker();
-  let lastSnapshot = { payments: [], balances: { clearingPaise: 0, merchantPaise: 0, feesPaise: 0 }, webhooks: [] };
+  const balanceRetryCooldownMs = config.balanceRetryCooldownMs ?? 15_000;
+  let lastSnapshot = { payments: [], balances: null, webhooks: [] };
+  let balanceState = null;
+  let balanceLastAttemptAt = 0;
+  let balanceNeedsRetry = false;
   let pollTimer = null;
   let keepAliveTimer = null;
   let pollInFlight = false;
 
-  async function fetchSnapshot() {
+  const BALANCE_STATUSES = new Set(["captured", "refunded"]);
+  let lastSeenBalanceSig = null;
+
+  function computeBalanceSignature(payments) {
+    return payments
+      .filter((p) => BALANCE_STATUSES.has(p.status))
+      .map((p) => `${p.id}:${p.status}`)
+      .sort()
+      .join("|");
+  }
+
+  async function refreshBalance() {
+    balanceLastAttemptAt = nowFn();
+    try {
+      const next = await readBalancesFn({
+        paymentsBaseUrl: config.paymentsBaseUrl,
+        apiKey: merchantState.apiKey,
+        timeoutMs: config.upstreamTimeoutMs ?? 5000,
+        fetchFn
+      });
+      balanceState = {
+        merchantPaise: next.merchantPaise,
+        currency: next.currency ?? "INR",
+        asOf: next.asOf ?? null,
+        unavailable: false
+      };
+      balanceNeedsRetry = false;
+    } catch {
+      balanceState = {
+        merchantPaise: null,
+        currency: "INR",
+        asOf: null,
+        unavailable: true
+      };
+      balanceNeedsRetry = true;
+    }
+    return balanceState;
+  }
+
+  async function fetchSnapshot({ forceBalanceRefresh = false } = {}) {
     const { merchantId, apiKey } = merchantState;
     const timeout = () => AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000);
 
-    const [paymentsRes, balances, receiverRes] = await Promise.all([
+    const [paymentsRes, receiverRes] = await Promise.all([
       fetchFn(`${config.paymentsBaseUrl}/v1/payments?limit=100`, {
         headers: { Authorization: `Bearer ${apiKey}` },
         signal: timeout()
-      }),
-      readBalancesFn({
-        ledgerBaseUrl: config.ledgerBaseUrl,
-        ledgerJwtSecret: config.ledgerJwtSecret,
-        ledgerJwtIssuer: config.ledgerJwtIssuer,
-        merchantId,
-        timeoutMs: config.upstreamTimeoutMs ?? 5000,
-        fetchFn
       }),
       fetchFn(`${config.receiverBaseUrl}/events`, { signal: timeout() })
     ]);
@@ -207,7 +243,16 @@ export function createDashboardApp({
       (e) => !e?.payload?.merchantId || e.payload.merchantId === merchantId
     );
 
-    return { payments, balances, webhooks };
+    const balanceSig = computeBalanceSignature(payments);
+    const paymentChanged = lastSeenBalanceSig !== null && balanceSig !== lastSeenBalanceSig;
+    const retryDue = balanceNeedsRetry && (nowFn() - balanceLastAttemptAt >= balanceRetryCooldownMs);
+
+    if (forceBalanceRefresh || balanceState === null || paymentChanged || retryDue) {
+      await refreshBalance();
+    }
+    lastSeenBalanceSig = balanceSig;
+
+    return { payments, balances: balanceState, webhooks };
   }
 
   function broadcast(messageText) {
@@ -329,7 +374,6 @@ export function createDashboardApp({
         return sendError(res, 502, "UPSTREAM_ERROR", "Payment created but authorization request failed");
       }
 
-      void pollOnce();
       return res.status(201).json({ ...created, scenario: validation.scenario });
     } catch {
       return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
@@ -463,7 +507,9 @@ export function createDashboardApp({
     for (const p of initialSnapshot.payments) {
       res.write(formatSseMessage("payment_status", p));
     }
-    res.write(formatSseMessage("balances", initialSnapshot.balances));
+    if (initialSnapshot.balances) {
+      res.write(formatSseMessage("balances", initialSnapshot.balances));
+    }
     for (const w of initialSnapshot.webhooks) {
       res.write(formatSseMessage("webhook_received", sanitizeWebhook(w)));
     }

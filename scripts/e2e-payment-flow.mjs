@@ -410,7 +410,15 @@ async function main() {
   await consumePromise;
   clearTimeout(sseTimeout);
   assert.ok(sawPaymentStatus, `dashboard SSE did not emit payment_status for ${dashPaymentId}`);
-  console.log("PASS: dashboard healthy and /api/stream emitted payment_status for created payment");
+  assert.ok(sseText.includes("event: balances"), "dashboard SSE did not emit balances event");
+  const balanceLine = sseText.split("\n").find((line, i, arr) => i > 0 && arr[i - 1].trim() === "event: balances");
+  assert.ok(balanceLine && balanceLine.startsWith("data: "), "dashboard SSE balances event missing data line");
+  const dashBal = JSON.parse(balanceLine.slice(6));
+  assert.equal("clearingPaise" in dashBal, false, "dashboard SSE balances must not expose clearingPaise");
+  assert.equal("feesPaise" in dashBal, false, "dashboard SSE balances must not expose feesPaise");
+  assert.equal(dashBal.unavailable, false, "dashboard SSE balances should be available");
+  assert.equal(typeof dashBal.merchantPaise, "number", "dashboard SSE balances missing merchantPaise");
+  console.log("PASS: dashboard healthy and /api/stream emitted payment_status and merchant-only balances");
 }
 
 main().catch((err) => {

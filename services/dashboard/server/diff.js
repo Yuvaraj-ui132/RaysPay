@@ -30,7 +30,10 @@ export function createDiffTracker() {
   }
 
   function diffBalances(balances) {
-    const key = `${balances.clearingPaise}:${balances.merchantPaise}:${balances.feesPaise}`;
+    const unavailable = Boolean(balances.unavailable);
+    const merchantPaise = unavailable ? null : balances.merchantPaise;
+    const currency = balances.currency ?? "INR";
+    const key = `${unavailable}:${merchantPaise === null ? "null" : merchantPaise}:${currency}`;
     if (key === lastBalancesKey) {
       return [];
     }
@@ -39,9 +42,10 @@ export function createDiffTracker() {
       {
         event: "balances",
         data: {
-          clearingPaise: balances.clearingPaise,
-          merchantPaise: balances.merchantPaise,
-          feesPaise: balances.feesPaise
+          merchantPaise,
+          currency,
+          asOf: unavailable ? null : (balances.asOf ?? null),
+          unavailable
         }
       }
     ];

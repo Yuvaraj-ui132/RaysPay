@@ -6,9 +6,9 @@ name: rayspay
 x-images:
   postgres: &postgres_image pgvector/pgvector:0.8.7-pg16
   ledger: &ledger_image ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.2
-  rays-payments: &rays_payments_image ghcr.io/yuvaraj-ui132/rays-payments:v0.3.2
-  rays-simulator: &rays_simulator_image ghcr.io/yuvaraj-ui132/rays-simulator:v0.3.2
-  rays-checkout: &rays_checkout_image ghcr.io/yuvaraj-ui132/rays-checkout:v0.3.2
+  rays-payments: &rays_payments_image ghcr.io/yuvaraj-ui132/rays-payments:v0.3.3
+  rays-simulator: &rays_simulator_image ghcr.io/yuvaraj-ui132/rays-simulator:v0.3.3
+  rays-checkout: &rays_checkout_image ghcr.io/yuvaraj-ui132/rays-checkout:v0.3.3
   hookmend: &hookmend_image ghcr.io/yuvaraj-ui132/hookmend:v2.1.2
   mongo: &mongo_image mongo:7.0.50
   redis: &redis_image redis:7.4.12-alpine
@@ -247,19 +247,14 @@ services:
         condition: service_healthy
       merchant-receiver:
         condition: service_healthy
-      ledger:
-        condition: service_healthy
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-3001}:3001"
     environment:
       PORT: 3001
       PAYMENTS_BASE_URL: http://payments:8080
-      LEDGER_BASE_URL: http://ledger:8080
       RECEIVER_BASE_URL: http://merchant-receiver:4001
       DASHBOARD_WEBHOOK_URL: http://merchant-receiver:4001/webhooks
       PAYMENTS_ADMIN_TOKEN: ${PAYMENTS_ADMIN_TOKEN}
-      LEDGER_JWT_SECRET: ${JWT_SECRET}
-      LEDGER_JWT_ISSUER: ${LEDGERGUARD_SECURITY_JWT_ISSUER:-ledgerguard}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

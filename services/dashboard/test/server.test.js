@@ -9,20 +9,17 @@ import { makeDemoMerchantReference } from "../../../scripts/demo.mjs";
 
 const SECRET_KEY = "rk_test_super_secret_merchant_api_key_value_do_not_leak";
 const ADMIN_TOKEN = "dash-test-admin-token-at-least-24-chars";
-const JWT_SECRET = "dash-test-ledger-jwt-secret-at-least-32-bytes";
 const MERCHANT_ID = "11111111-1111-4111-8111-111111111111";
 
 function makeConfig(overrides = {}) {
   return {
     port: 0,
     paymentsBaseUrl: "http://payments.test:8080",
-    ledgerBaseUrl: "http://ledger.test:8080",
     receiverBaseUrl: "http://receiver.test:4001",
     webhookTargetUrl: "http://receiver.test:4001/webhooks",
     paymentsAdminToken: ADMIN_TOKEN,
-    ledgerJwtSecret: JWT_SECRET,
-    ledgerJwtIssuer: "ledgerguard",
     pollIntervalMs: 60_000,
+    balanceRetryCooldownMs: 15_000,
     keepAliveMs: 60_000,
     maxSseClients: 2,
     rateLimitPerMinute: 100,
@@ -33,7 +30,7 @@ function makeConfig(overrides = {}) {
 
 function makeFakeUpstream() {
   const payments = [];
-  let balances = { clearingPaise: 0, merchantPaise: 0, feesPaise: 0 };
+  let balances = { merchantPaise: 0, currency: "INR", asOf: "2026-12-27T06:00:00Z", unavailable: false };
   const webhooks = [];
 
   const fetchFn = async (url, opts = {}) => {
@@ -129,34 +126,31 @@ describe("dashboard config fail-closed rules", () => {
     expect(() =>
       loadConfig({
         PAYMENTS_BASE_URL: "http://payments:8080",
-        LEDGER_BASE_URL: "http://ledger:8080",
         RECEIVER_BASE_URL: "http://receiver:4001",
         DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
-        PAYMENTS_ADMIN_TOKEN: "change-me",
-        LEDGER_JWT_SECRET: JWT_SECRET
+        PAYMENTS_ADMIN_TOKEN: "change-me"
       })
     ).toThrow(/change-me/);
   });
 
-  it("defaults pollIntervalMs to 3000 ms and allowedHosts to loopback + docker service name", () => {
+  it("loads without LEDGER_JWT_SECRET or LEDGER_BASE_URL and defaults pollIntervalMs to 3000 ms", () => {
     const cfg = loadConfig({
       PAYMENTS_BASE_URL: "http://payments:8080",
-      LEDGER_BASE_URL: "http://ledger:8080",
       RECEIVER_BASE_URL: "http://receiver:4001",
       DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
-      PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN,
-      LEDGER_JWT_SECRET: JWT_SECRET
+      PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN
     });
     expect(cfg.pollIntervalMs).toBe(3000);
+    expect(cfg.balanceRetryCooldownMs).toBe(15000);
     expect(cfg.allowedHosts).toEqual(["localhost", "127.0.0.1", "::1", "dashboard"]);
+    expect("ledgerJwtSecret" in cfg).toBe(false);
+    expect("ledgerBaseUrl" in cfg).toBe(false);
 
     const custom = loadConfig({
       PAYMENTS_BASE_URL: "http://payments:8080",
-      LEDGER_BASE_URL: "http://ledger:8080",
       RECEIVER_BASE_URL: "http://receiver:4001",
       DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
       PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN,
-      LEDGER_JWT_SECRET: JWT_SECRET,
       DASHBOARD_ALLOWED_HOSTS: "localhost, 127.0.0.1, Dashboard.Internal"
     });
     expect(custom.allowedHosts).toEqual(["localhost", "127.0.0.1", "dashboard.internal"]);
@@ -230,11 +224,12 @@ describe("SSE change diffing", () => {
   it("pushes only changed payment statuses, balances, and new webhooks", () => {
     const tracker = createDiffTracker();
     const p1 = { id: "p-1", status: "created", amountPaise: 1000, currency: "INR", createdAt: "t1" };
-    const b1 = { clearingPaise: 0, merchantPaise: 0, feesPaise: 0 };
+    const b1 = { merchantPaise: 0, currency: "INR", asOf: "t1", unavailable: false };
     const w1 = { eventId: "w-1", eventType: "payment.created", signatureVerified: true, receivedAt: "t1", payload: { paymentId: "p-1" } };
 
     const first = tracker.diffSnapshot({ payments: [p1], balances: b1, webhooks: [w1] });
     expect(first.map((e) => e.event)).toEqual(["payment_status", "balances", "webhook_received"]);
+    expect(first[1].data).toEqual({ merchantPaise: 0, currency: "INR", asOf: "t1", unavailable: false });
 
     // Identical snapshot produces zero events
     const second = tracker.diffSnapshot({ payments: [p1], balances: b1, webhooks: [w1] });
@@ -253,11 +248,21 @@ describe("SSE change diffing", () => {
     // Only changed balances emitted
     const fourth = tracker.diffSnapshot({
       payments: [{ ...p1, status: "authorized" }],
-      balances: { clearingPaise: 1000, merchantPaise: 980, feesPaise: 20 },
+      balances: { merchantPaise: 980, currency: "INR", asOf: "t2", unavailable: false },
       webhooks: [w1]
     });
     expect(fourth).toHaveLength(1);
     expect(fourth[0].event).toBe("balances");
+    expect(fourth[0].data.merchantPaise).toBe(980);
+
+    // Transitioning to unavailable emits null + unavailable: true (never 0 or stale)
+    const fifth = tracker.diffSnapshot({
+      payments: [{ ...p1, status: "authorized" }],
+      balances: { merchantPaise: null, currency: "INR", asOf: null, unavailable: true },
+      webhooks: [w1]
+    });
+    expect(fifth).toHaveLength(1);
+    expect(fifth[0].data).toEqual({ merchantPaise: null, currency: "INR", asOf: null, unavailable: true });
   });
 });
 
@@ -314,7 +319,6 @@ describe("dashboard HTTP API, SSE client cap, and secret isolation", () => {
     const createText = await createRes.text();
     expect(createText).not.toContain(SECRET_KEY);
     expect(createText).not.toContain(ADMIN_TOKEN);
-    expect(createText).not.toContain(JWT_SECRET);
 
     expect((await fetch(`${url}/api/payments/not-uuid/capture`, { method: "POST" })).status).toBe(400);
     expect((await fetch(`${url}/api/payments/not-uuid/refund`, { method: "POST" })).status).toBe(400);
@@ -361,7 +365,6 @@ describe("dashboard HTTP API, SSE client cap, and secret isolation", () => {
     expect(buf).toContain("event: webhook_received");
     expect(buf).not.toContain(SECRET_KEY);
     expect(buf).not.toContain(ADMIN_TOKEN);
-    expect(buf).not.toContain(JWT_SECRET);
 
     c1.close();
     c2.close();
@@ -388,7 +391,7 @@ describe("dashboard HTTP API, SSE client cap, and secret isolation", () => {
       config: makeConfig({ maxSseClients: 5 }),
       merchantState: { merchantId: MERCHANT_ID, apiKey: SECRET_KEY },
       fetchFn: slowFetch,
-      readBalancesFn: async () => ({ clearingPaise: 0, merchantPaise: 0, feesPaise: 0 })
+      readBalancesFn: async () => ({ merchantPaise: 0, currency: "INR", asOf: "t0", unavailable: false })
     });
     server = await new Promise((resolve) => {
       const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
@@ -510,7 +513,7 @@ describe("dashboard HTTP API, SSE client cap, and secret isolation", () => {
       config: makeConfig({ pollIntervalMs: undefined }),
       merchantState: { merchantId: MERCHANT_ID, apiKey: SECRET_KEY },
       fetchFn: countingFetch,
-      readBalancesFn: async () => ({ clearingPaise: 0, merchantPaise: 0, feesPaise: 0 })
+      readBalancesFn: async () => ({ merchantPaise: 0, currency: "INR", asOf: "t0", unavailable: false })
     });
     server = await new Promise((resolve) => {
       const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
@@ -528,6 +531,101 @@ describe("dashboard HTTP API, SSE client cap, and secret isolation", () => {
     // After ~3.5 s total, the 3 s poller should have fired exactly 1 scheduled poll
     await new Promise((r) => setTimeout(r, 1300));
     expect(paymentListCalls).toBe(2);
+
+    client.close();
+  });
+
+  it("fetches /v1/balances only on first load, payment change, or retry cooldown; emits unavailable on failure", async () => {
+    let nowMs = 1_000_000;
+    let balanceCalls = 0;
+    let failBalances = false;
+    let balanceAmount = 9_800;
+    const payments = [
+      {
+        id: "44444444-4444-4444-8444-444444444444",
+        status: "captured",
+        amountPaise: 10_000,
+        currency: "INR",
+        createdAt: "2026-12-27T06:00:00Z"
+      }
+    ];
+
+    const customFetch = async (targetUrl) => {
+      if (targetUrl.includes("/v1/payments?limit=")) {
+        return { ok: true, status: 200, json: async () => ({ data: payments }) };
+      }
+      if (targetUrl.endsWith("/events")) {
+        return { ok: true, status: 200, json: async () => ({ events: [] }) };
+      }
+      if (targetUrl.endsWith("/v1/balances")) {
+        balanceCalls++;
+        if (failBalances) {
+          return { ok: false, status: 503, json: async () => ({ code: "PAYMENT_LEDGER_UNAVAILABLE" }) };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ merchantPaise: balanceAmount, currency: "INR", asOf: "2026-12-27T06:00:00Z" })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    ctx = createDashboardApp({
+      config: makeConfig({ balanceRetryCooldownMs: 15_000 }),
+      merchantState: { merchantId: MERCHANT_ID, apiKey: SECRET_KEY },
+      fetchFn: customFetch,
+      nowFn: () => nowMs
+    });
+    server = await new Promise((resolve) => {
+      const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    url = `http://127.0.0.1:${server.address().port}`;
+
+    // 1. First load fetches /v1/balances once
+    const client = await openSse(`${url}/api/stream`);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(balanceCalls).toBe(1);
+    expect(client.getBuffer()).toContain('"merchantPaise":9800');
+    expect(client.getBuffer()).not.toContain("clearingPaise");
+    expect(client.getBuffer()).not.toContain("feesPaise");
+
+    // 2. Unchanged polls and non-balance-affecting changes (created/authorized) do NOT call /v1/balances
+    await ctx.pollOnce();
+    payments.push({
+      id: "55555555-5555-4555-8555-555555555555",
+      status: "created",
+      amountPaise: 5_000,
+      currency: "INR",
+      createdAt: "2026-12-27T06:00:01Z"
+    });
+    await ctx.pollOnce();
+    payments[1] = { ...payments[1], status: "authorized" };
+    await ctx.pollOnce();
+    expect(balanceCalls).toBe(1);
+
+    // 3. Payment changes while /v1/balances returns 503 -> emits unavailable:true (never 0 or stale 9800)
+    failBalances = true;
+    payments[0] = { ...payments[0], status: "refunded" };
+    await ctx.pollOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(balanceCalls).toBe(2);
+    expect(client.getBuffer()).toContain('"merchantPaise":null');
+    expect(client.getBuffer()).toContain('"unavailable":true');
+
+    // 4. Subsequent poll BEFORE retry cooldown does NOT retry /v1/balances
+    nowMs += 3_000;
+    await ctx.pollOnce();
+    expect(balanceCalls).toBe(2);
+
+    // 5. Poll AFTER cooldown retries and recovers cleanly to new balance
+    failBalances = false;
+    balanceAmount = 0;
+    nowMs += 13_000;
+    await ctx.pollOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(balanceCalls).toBe(3);
+    expect(client.getBuffer()).toContain('"merchantPaise":0,"currency":"INR"');
 
     client.close();
   });
@@ -567,7 +665,7 @@ describe("dashboard HTTP API, SSE client cap, and secret isolation", () => {
       config: makeConfig(),
       merchantState: { merchantId: MERCHANT_ID, apiKey: SECRET_KEY },
       fetchFn: rlFetch,
-      readBalancesFn: async () => ({ clearingPaise: 0, merchantPaise: 0, feesPaise: 0 })
+      readBalancesFn: async () => ({ merchantPaise: 0, currency: "INR", asOf: "t0", unavailable: false })
     });
     server = await new Promise((resolve) => {
       const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
