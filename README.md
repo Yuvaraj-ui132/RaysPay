@@ -102,7 +102,7 @@ flowchart LR
     Browser["Browser (127.0.0.1:3001)"] --> Dashboard["dashboard"]
     Receiver["merchant-receiver"]
   end
-  subgraph Rays["Rays (pinned v0.3.2 in compose)"]
+  subgraph Rays["Rays (pinned v0.3.3 in compose)"]
     Payments["rays-payments"]
     Simulator["rays-simulator"]
     Checkout["rays-checkout (127.0.0.1:3002)"]
@@ -117,7 +117,7 @@ flowchart LR
   end
   PG[("PostgreSQL 16 (pgvector)")]
   Dashboard -->|"REST + SSE poll"| Payments
-  Dashboard -->|"read balances"| Ledger
+  Dashboard -->|"GET /v1/balances"| Payments
   Dashboard -->|"read /events"| Receiver
   Checkout -->|"HMAC /internal/checkout/*"| Payments
   Payments --> PG
@@ -148,9 +148,9 @@ Capturing **Rs 100.00** (`10000` paise) takes a **2%** fee (`200` paise, rounded
 
 | Part | Pinned in `infra/docker-compose.yml` | Stripe-world equivalent | Docs & Source |
 | :--- | :--- | :--- | :--- |
-| **Rays gateway** | `rays-payments:v0.3.2` | PaymentIntents API | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [API docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/API.md) |
-| **Rays simulator** | `rays-simulator:v0.3.2` | Test-mode card network / bank | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [Simulator docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/SIMULATOR.md) |
-| **Rays checkout** | `rays-checkout:v0.3.2` | Stripe Checkout (hosted page) | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [Checkout docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/CHECKOUT.md) |
+| **Rays gateway** | `rays-payments:v0.3.3` | PaymentIntents API | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [API docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/API.md) |
+| **Rays simulator** | `rays-simulator:v0.3.3` | Test-mode card network / bank | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [Simulator docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/SIMULATOR.md) |
+| **Rays checkout** | `rays-checkout:v0.3.3` | Stripe Checkout (hosted page) | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [Checkout docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/CHECKOUT.md) |
 | **LedgerGuard** | `ledgerguard:v1.0.2` | Internal double-entry ledger | [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard) · [Contract](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/LEDGER-CONTRACT.md) |
 | **hookmend** | `hookmend:v2.1.2` | Webhook delivery system | [hookmend](https://github.com/Yuvaraj-ui132/hookmend) · [Webhooks](./docs/WEBHOOKS.md) |
 | **Dashboard** | `services/dashboard` (built locally) | Dashboard (demo slice) | [Source](./services/dashboard) · [Docs](./docs/DASHBOARD.md) |
@@ -262,7 +262,7 @@ node scripts/e2e-payment-flow.mjs
 ### Known Limitations
 
 - **Fake money only:** No real cards, banks, UPI, or payouts. `ALLOW_PRIVATE_DOWNSTREAM=true` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` are enabled for the local demo stack only.
-- **Shared webhook signing secret (Rays integration):** `hookmend v2.1.2` supports optional per-source AES-256-GCM outgoing signing secrets (`OUTGOING_SECRETS_KEY`), but `rays-payments:v0.3.2` (`HookmendClient.upsertMerchantSource`) does not request `generateOutgoingSecret` yet, so merchants created by Rays still share `OUTGOING_SIGNING_SECRET`.
+- **Shared webhook signing secret (Rays integration):** `hookmend v2.1.2` supports optional per-source AES-256-GCM outgoing signing secrets (`OUTGOING_SECRETS_KEY`), but `rays-payments:v0.3.3` (`HookmendClient.upsertMerchantSource`) does not request `generateOutgoingSecret` yet, so merchants created by Rays still share `OUTGOING_SIGNING_SECRET`.
 - **Shared ingest secret env var:** All merchant sources created by `rays-payments` reference `RAYSPAY_INGEST_SECRET`.
 - **DB locks held during HTTP calls:** Inside `rays-payments`, LedgerGuard capture/refund calls and outbox relay HTTP calls hold database locks and pooled connections during outbound calls (pool default `16`).
 - **Sandbox reversal approver:** Automatic approval by `rayspay-sandbox-approver` satisfies LedgerGuard's distinct-identity check for test mode only; it is not real four-eyes control.
@@ -276,12 +276,12 @@ node scripts/e2e-payment-flow.mjs
 <!-- ROADMAP -->
 ## Roadmap
 
-- [x] Hosted checkout page (`services/checkout`) — pinned as `rays-checkout:v0.3.2` on `127.0.0.1:3002`
-- [x] Multi-merchant admin API & configurable `fee_payer` — shipped in **Rays `v0.2.0`** / pinned `v0.3.2`
-- [x] Append-only SHA-256 hash-chained admin audit log — shipped in **Rays `v0.2.0`** / pinned `v0.3.2`
-- [x] Per-merchant Draft-07 webhook schema provisioning & `v2.1.2` replay-safe HMAC — pinned via **Rays `v0.3.2`** & **hookmend `v2.1.2`**
-- [x] Upgrade `infra/docker-compose.yml` to **Rays `v0.3.2`** (incl. `rays-checkout`) and **hookmend `v2.1.2`**
-- [ ] Request per-source outgoing webhook signing secrets from **Rays** (`hookmend v2.1.2` supports `generateOutgoingSecret`, `Rays v0.3.2` does not send it yet)
+- [x] Hosted checkout page (`services/checkout`) — pinned as `rays-checkout:v0.3.3` on `127.0.0.1:3002`
+- [x] Multi-merchant admin API & configurable `fee_payer` — shipped in **Rays `v0.2.0`** / pinned `v0.3.3`
+- [x] Append-only SHA-256 hash-chained admin audit log — shipped in **Rays `v0.2.0`** / pinned `v0.3.3`
+- [x] Per-merchant Draft-07 webhook schema provisioning & `v2.1.2` replay-safe HMAC — pinned via **Rays `v0.3.3`** & **hookmend `v2.1.2`**
+- [x] Upgrade `infra/docker-compose.yml` to **Rays `v0.3.3`** (incl. `rays-checkout`) and **hookmend `v2.1.2`**
+- [ ] Request per-source outgoing webhook signing secrets from **Rays** (`hookmend v2.1.2` supports `generateOutgoingSecret`, `Rays v0.3.3` does not send it yet)
 - [ ] Operator admin panel UI over merchants, reversals, and webhook deliveries
 - [ ] Contributor walkthrough covering all repos running together
 

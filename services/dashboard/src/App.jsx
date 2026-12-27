@@ -162,26 +162,18 @@ function PaymentsTable({ payments, scenariosById, pulsingIds, busyId, onSelect, 
 function BalanceCards({ balances }) {
   return (
     <div className="balance-grid">
-      <article className="balance-card balance-clearing">
-        <span className="balance-label">Clearing account</span>
-        <span className="balance-value">
-          <AnimatedNumber value={balances.clearingPaise} format={formatRupeesFromPaise} />
-        </span>
-        <span className="balance-code mono">RAYSPAY-CLEARING (ASSET)</span>
-      </article>
       <article className="balance-card balance-merchant">
         <span className="balance-label">Merchant payable</span>
-        <span className="balance-value">
-          <AnimatedNumber value={balances.merchantPaise} format={formatRupeesFromPaise} />
+        <span className="balance-value" data-testid="merchant-balance">
+          {balances.unavailable ? (
+            <span className="sig-bad">Balance unavailable</span>
+          ) : !balances.loaded ? (
+            <span className="muted-cell">—</span>
+          ) : (
+            <AnimatedNumber value={balances.merchantPaise} format={formatRupeesFromPaise} />
+          )}
         </span>
         <span className="balance-code mono">RAYSPAY-MERCHANT (LIABILITY)</span>
-      </article>
-      <article className="balance-card balance-fees">
-        <span className="balance-label">Platform fees</span>
-        <span className="balance-value">
-          <AnimatedNumber value={balances.feesPaise} format={formatRupeesFromPaise} />
-        </span>
-        <span className="balance-code mono">RAYSPAY-FEES (REVENUE)</span>
       </article>
     </div>
   );
@@ -241,7 +233,13 @@ export default function App() {
   const [connectionState, setConnectionState] = useState("reconnecting");
   const [hasLoaded, setHasLoaded] = useState(false);
   const [payments, setPayments] = useState([]);
-  const [balances, setBalances] = useState({ clearingPaise: 0, merchantPaise: 0, feesPaise: 0 });
+  const [balances, setBalances] = useState({
+    merchantPaise: null,
+    currency: "INR",
+    asOf: null,
+    unavailable: false,
+    loaded: false
+  });
   const [webhooks, setWebhooks] = useState([]);
   const [scenariosById, setScenariosById] = useState(() => new Map());
   const [pulsingIds, setPulsingIds] = useState(() => new Set());
@@ -310,13 +308,22 @@ export default function App() {
       initialWebhookHydratedRef.current = true;
       try {
         const nextBalances = JSON.parse(event.data);
+        const unavailable = Boolean(nextBalances.unavailable) || typeof nextBalances.merchantPaise !== "number";
         setBalances({
-          clearingPaise: Number(nextBalances.clearingPaise ?? 0),
-          merchantPaise: Number(nextBalances.merchantPaise ?? 0),
-          feesPaise: Number(nextBalances.feesPaise ?? 0)
+          merchantPaise: unavailable ? null : Number(nextBalances.merchantPaise),
+          currency: typeof nextBalances.currency === "string" ? nextBalances.currency : "INR",
+          asOf: typeof nextBalances.asOf === "string" ? nextBalances.asOf : null,
+          unavailable,
+          loaded: true
         });
       } catch {
-        // ignore malformed event
+        setBalances({
+          merchantPaise: null,
+          currency: "INR",
+          asOf: null,
+          unavailable: true,
+          loaded: true
+        });
       }
     });
 
@@ -538,8 +545,8 @@ export default function App() {
 
               <section aria-labelledby="overview-balances-heading" className="section-block">
                 <div className="section-head">
-                  <h2 id="overview-balances-heading" className="section-title">Ledger Balances</h2>
-                  <span className="section-caption">live from LedgerGuard</span>
+                  <h2 id="overview-balances-heading" className="section-title">Merchant Balance</h2>
+                  <span className="section-caption">from Rays GET /v1/balances</span>
                 </div>
                 <BalanceCards balances={balances} />
               </section>
@@ -621,8 +628,8 @@ export default function App() {
           {activeView === "ledger" ? (
             <section className="section-block" aria-labelledby="ledger-view-heading">
               <div className="section-head">
-                <h2 id="ledger-view-heading" className="section-title">Double-Entry Ledger Accounts</h2>
-                <span className="section-caption">clearing = merchant + platform fees on captured funds</span>
+                <h2 id="ledger-view-heading" className="section-title">Merchant Payable Balance</h2>
+                <span className="section-caption">global clearing and fee accounts stay internal to LedgerGuard</span>
               </div>
               <BalanceCards balances={balances} />
               <div className="card section-block">

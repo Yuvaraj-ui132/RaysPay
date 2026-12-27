@@ -1,50 +1,28 @@
-import { createHmac } from "node:crypto";
-
-export function mintLedgerJwt(secret, issuer, nowMs = Date.now()) {
-  const encode = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url");
-  const nowSec = Math.floor(nowMs / 1000);
-  const header = encode({ alg: "HS256", typ: "JWT" });
-  const payload = encode({
-    sub: "rayspay-payments",
-    roles: ["OPS_MAKER"],
-    iss: issuer,
-    iat: nowSec,
-    exp: nowSec + 60
+/**
+ * Fetches the authenticated merchant's payable balance from Rays Payments (`GET /v1/balances`).
+ * Never holds or mints a LedgerGuard JWT, and never falls back to 0 on upstream failure.
+ */
+export async function readMerchantBalance({
+  paymentsBaseUrl,
+  apiKey,
+  timeoutMs = 5000,
+  fetchFn = globalThis.fetch
+}) {
+  const res = await fetchFn(`${paymentsBaseUrl}/v1/balances`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(timeoutMs)
   });
-  const sig = createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url");
-  return `${header}.${payload}.${sig}`;
-}
-
-export async function readLedgerBalances({ ledgerBaseUrl, ledgerJwtSecret, ledgerJwtIssuer, merchantId, timeoutMs = 5000, fetchFn = globalThis.fetch }) {
-  const token = mintLedgerJwt(ledgerJwtSecret, ledgerJwtIssuer);
-  const wanted = new Map([
-    ["RAYSPAY-CLEARING", "clearingPaise"],
-    [`RAYSPAY-MERCHANT-${merchantId}`, "merchantPaise"],
-    ["RAYSPAY-FEES", "feesPaise"]
-  ]);
-  const balances = { clearingPaise: 0, merchantPaise: 0, feesPaise: 0 };
-  let found = 0;
-
-  for (let page = 0; page < 20; page++) {
-    const res = await fetchFn(`${ledgerBaseUrl}/api/v1/accounts?page=${page}&size=100`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    if (!res.ok) {
-      throw new Error(`Ledger query failed with HTTP ${res.status}`);
-    }
-    const json = await res.json();
-    for (const acct of json?.content ?? []) {
-      const field = wanted.get(acct?.code);
-      if (field) {
-        balances[field] = Number(acct.balancePaise ?? 0);
-        found++;
-      }
-    }
-    if (found >= wanted.size || json?.last) {
-      break;
-    }
+  if (!res.ok) {
+    throw new Error(`Balance query failed with HTTP ${res.status}`);
   }
-
-  return balances;
+  const json = await res.json();
+  if (typeof json?.merchantPaise !== "number" || !Number.isInteger(json.merchantPaise)) {
+    throw new Error("Balance query returned invalid merchantPaise");
+  }
+  return {
+    merchantPaise: json.merchantPaise,
+    currency: typeof json.currency === "string" && json.currency.trim() ? json.currency.trim() : "INR",
+    asOf: typeof json.asOf === "string" ? json.asOf : null,
+    unavailable: false
+  };
 }

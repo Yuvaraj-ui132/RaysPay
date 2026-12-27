@@ -75,22 +75,18 @@ function parseAllowedHosts(env, name, defaults) {
 
 export function loadConfig(env = process.env) {
   const paymentsBaseUrl = requireUrl(env, "PAYMENTS_BASE_URL");
-  const ledgerBaseUrl = requireUrl(env, "LEDGER_BASE_URL");
   const receiverBaseUrl = requireUrl(env, "RECEIVER_BASE_URL");
   const webhookTargetUrl = requireUrl(env, "DASHBOARD_WEBHOOK_URL");
   const paymentsAdminToken = requireSecret(env, "PAYMENTS_ADMIN_TOKEN", 24);
-  const ledgerJwtSecret = requireSecret(env, "LEDGER_JWT_SECRET", 32);
 
   return {
     port: parsePositiveInt(env, "PORT", 3001),
     paymentsBaseUrl,
-    ledgerBaseUrl,
     receiverBaseUrl,
     webhookTargetUrl,
     paymentsAdminToken,
-    ledgerJwtSecret,
-    ledgerJwtIssuer: (env.LEDGER_JWT_ISSUER ?? "ledgerguard").trim() || "ledgerguard",
     pollIntervalMs: parsePositiveInt(env, "DASHBOARD_POLL_INTERVAL_MS", 3000),
+    balanceRetryCooldownMs: parsePositiveInt(env, "DASHBOARD_BALANCE_RETRY_COOLDOWN_MS", 15000),
     keepAliveMs: parsePositiveInt(env, "DASHBOARD_SSE_KEEPALIVE_MS", 15000),
     maxSseClients: parsePositiveInt(env, "DASHBOARD_MAX_SSE_CLIENTS", 20),
     rateLimitPerMinute: parsePositiveInt(env, "DASHBOARD_RATE_LIMIT_PER_MINUTE", 120),
