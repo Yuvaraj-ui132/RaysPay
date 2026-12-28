@@ -1,0 +1,53 @@
+# Optional override when external databases use a private or self-signed CA certificate.
+# Certificate verification stays enabled (never disabled). The CA file must be readable
+# by non-root container users (for example: chmod 644 /path/to/ca.crt).
+#
+# Usage:
+#   EXTERNAL_CA_CERT_FILE=/path/to/ca.crt
+#   docker compose --env-file .env \
+#     -f infra/docker-compose.yml \
+#     -f infra/docker-compose.external-db.yml \
+#     -f infra/docker-compose.external-db-ca.yml up -d --wait
+services:
+  external-db-check-pg:
+    volumes:
+      - ${EXTERNAL_CA_CERT_FILE:?EXTERNAL_CA_CERT_FILE must be set}:/etc/ssl/rayspay/ca.crt:ro
+    environment:
+      LEDGER_DB_SSLROOTCERT: /etc/ssl/rayspay/ca.crt
+      PAYMENTS_DB_SSLROOTCERT: /etc/ssl/rayspay/ca.crt
+
+  external-db-check-hookmend:
+    volumes:
+      - ${EXTERNAL_CA_CERT_FILE:?EXTERNAL_CA_CERT_FILE must be set}:/etc/ssl/rayspay/ca.crt:ro
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/ssl/rayspay/ca.crt
+
+  ledger-migrate:
+    volumes:
+      - ${EXTERNAL_CA_CERT_FILE:?EXTERNAL_CA_CERT_FILE must be set}:/etc/ssl/rayspay/ca.crt:ro
+    environment:
+      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}?sslmode=${LEDGER_DB_SSLMODE:-verify-full}&sslrootcert=/etc/ssl/rayspay/ca.crt}
+
+  ledger-grants:
+    volumes:
+      - ${EXTERNAL_CA_CERT_FILE:?EXTERNAL_CA_CERT_FILE must be set}:/etc/ssl/rayspay/ca.crt:ro
+    environment:
+      PGSSLROOTCERT: /etc/ssl/rayspay/ca.crt
+
+  ledger:
+    volumes:
+      - ${EXTERNAL_CA_CERT_FILE:?EXTERNAL_CA_CERT_FILE must be set}:/etc/ssl/rayspay/ca.crt:ro
+    environment:
+      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}?sslmode=${LEDGER_DB_SSLMODE:-verify-full}&sslrootcert=/etc/ssl/rayspay/ca.crt}
+
+  hookmend:
+    volumes:
+      - ${EXTERNAL_CA_CERT_FILE:?EXTERNAL_CA_CERT_FILE must be set}:/etc/ssl/rayspay/ca.crt:ro
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/ssl/rayspay/ca.crt
+
+  payments:
+    volumes:
+      - ${EXTERNAL_CA_CERT_FILE:?EXTERNAL_CA_CERT_FILE must be set}:/etc/ssl/rayspay/ca.crt:ro
+    environment:
+      SPRING_DATASOURCE_URL: ${PAYMENTS_DB_JDBC_URL:-jdbc:postgresql://${PAYMENTS_DB_HOST:?PAYMENTS_DB_HOST must be set}:${PAYMENTS_DB_PORT:-5432}/${PAYMENTS_DB}?sslmode=${PAYMENTS_DB_SSLMODE:-verify-full}&sslrootcert=/etc/ssl/rayspay/ca.crt}

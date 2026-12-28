@@ -1,0 +1,6 @@
+# Minimal psql client image matching the pinned server version, with Debian CA
+# certificates installed so libpq sslrootcert=system works with public CAs.
+FROM pgvector/pgvector:0.8.7-pg16
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*

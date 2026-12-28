@@ -1,0 +1,97 @@
+# Override for external PostgreSQL (with pgvector), MongoDB (replica set), and Redis.
+# Bundled database containers are disabled via profile so they do not start.
+# Preflight checks fail early with a clear message if pgvector is missing, MongoDB is
+# not a replica set, or TLS verification fails.
+#
+# Usage (public CA certificates):
+#   docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.external-db.yml up -d --wait
+#
+# Usage (custom / self-signed CA certificate):
+#   docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.external-db.yml -f infra/docker-compose.external-db-ca.yml up -d --wait
+services:
+  postgres:
+    profiles: ["bundled-db-disabled"]
+
+  mongo:
+    profiles: ["bundled-db-disabled"]
+
+  redis:
+    profiles: ["bundled-db-disabled"]
+
+  external-db-check-pg:
+    image: rayspay-psql-client:pg16
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile.psql-client
+    restart: "no"
+    entrypoint: ["bash", "/opt/check/check-external-postgres.sh"]
+    volumes:
+      - ./postgres/check-external-postgres.sh:/opt/check/check-external-postgres.sh:ro
+    environment:
+      LEDGER_DB_HOST: ${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set for external databases}
+      LEDGER_DB_PORT: ${LEDGER_DB_PORT:-5432}
+      LEDGER_DB_SSLMODE: ${LEDGER_DB_SSLMODE:-verify-full}
+      LEDGER_DB_SSLROOTCERT: ${LEDGER_DB_SSLROOTCERT:-}
+      POSTGRES_DB: ${POSTGRES_DB}
+      LEDGER_MIGRATOR_USER: ${LEDGER_MIGRATOR_USER:-ledgerguard_migrator}
+      LEDGER_MIGRATOR_PASSWORD: ${LEDGER_MIGRATOR_PASSWORD}
+      PAYMENTS_DB_HOST: ${PAYMENTS_DB_HOST:?PAYMENTS_DB_HOST must be set for external databases}
+      PAYMENTS_DB_PORT: ${PAYMENTS_DB_PORT:-5432}
+      PAYMENTS_DB_SSLMODE: ${PAYMENTS_DB_SSLMODE:-verify-full}
+      PAYMENTS_DB_SSLROOTCERT: ${PAYMENTS_DB_SSLROOTCERT:-}
+      PAYMENTS_DB: ${PAYMENTS_DB}
+      PAYMENTS_DB_USER: ${PAYMENTS_DB_USER}
+      PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD}
+
+  external-db-check-hookmend:
+    image: ghcr.io/yuvaraj-ui132/hookmend:v2.1.2
+    restart: "no"
+    entrypoint: ["node", "/app/.check-external-hookmend.mjs"]
+    volumes:
+      - ./hookmend/check-external-hookmend.mjs:/app/.check-external-hookmend.mjs:ro
+    environment:
+      MONGODB_URI: ${MONGODB_URI:?MONGODB_URI must be set for external databases}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL must be set for external databases}
+
+  ledger-migrate:
+    depends_on: !override
+      external-db-check-pg:
+        condition: service_completed_successfully
+    environment:
+      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}?sslmode=${LEDGER_DB_SSLMODE:-verify-full}&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory}
+
+  ledger-grants:
+    image: rayspay-psql-client:pg16
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile.psql-client
+    environment:
+      PGHOST: ${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}
+      PGPORT: ${LEDGER_DB_PORT:-5432}
+      PGSSLMODE: ${LEDGER_DB_SSLMODE:-verify-full}
+      PGSSLROOTCERT: ${LEDGER_DB_SSLROOTCERT:-system}
+
+  ledger:
+    environment:
+      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}?sslmode=${LEDGER_DB_SSLMODE:-verify-full}&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory}
+
+  hookmend:
+    depends_on: !override
+      external-db-check-hookmend:
+        condition: service_completed_successfully
+    environment:
+      MONGODB_URI: ${MONGODB_URI:?MONGODB_URI must be set for external databases}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL must be set for external databases}
+
+  payments:
+    depends_on: !override
+      external-db-check-pg:
+        condition: service_completed_successfully
+      ledger:
+        condition: service_healthy
+      simulator:
+        condition: service_healthy
+      hookmend:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: ${PAYMENTS_DB_JDBC_URL:-jdbc:postgresql://${PAYMENTS_DB_HOST:?PAYMENTS_DB_HOST must be set}:${PAYMENTS_DB_PORT:-5432}/${PAYMENTS_DB}?sslmode=${PAYMENTS_DB_SSLMODE:-verify-full}&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory}

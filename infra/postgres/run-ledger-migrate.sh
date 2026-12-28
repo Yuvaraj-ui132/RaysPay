@@ -58,6 +58,7 @@ set +e
 wait "${JAVA_PID}"
 EXIT_CODE=$?
 set -e
+sleep 0.3
 stop_tail
 if [ "${EXIT_CODE}" -eq 0 ]; then
   if grep -q "Started LedgerGuardApplication" "${LOG_FILE}" 2>/dev/null; then

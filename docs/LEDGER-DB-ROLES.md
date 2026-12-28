@@ -37,75 +37,18 @@ Verify role flags, ownership, forbidden operations, capture, refund, and reversa
 node scripts/test-ledger-db-privileges.mjs
 ```
 
-## Upgrading an Existing Volume (Without `down -v`)
+## Existing Volumes and External Databases
 
-PostgreSQL only executes scripts in `/docker-entrypoint-initdb.d` when the data directory is empty. To migrate an existing `rayspay_ledger_pgdata` volume in place:
+PostgreSQL only executes scripts in `/docker-entrypoint-initdb.d` when the data directory is empty.
 
-1. Add `LEDGER_MIGRATOR_USER`, `LEDGER_MIGRATOR_PASSWORD`, `LEDGER_APP_USER`, and `LEDGER_APP_PASSWORD` to `.env` (distinct random passwords; keep `POSTGRES_USER` and `POSTGRES_PASSWORD` unchanged).
-2. Stop the `ledger` container so nothing holds open connections during ownership transfer, then recreate `postgres` so it receives the new env vars and mounted `02-init-ledger-roles.sh` script (existing data is preserved):
+- **Local test volumes (bundled `postgres`):** Do not try to migrate old volumes in place with `REASSIGN OWNED` — on PostgreSQL, `REASSIGN OWNED` from the bootstrap superuser fails on system-owned objects and the `vector` extension. Because this stack is test-mode only, recreate the local volume cleanly after regenerating `.env`:
 
-   ```bash
-   docker compose --env-file .env -f infra/docker-compose.yml stop ledger
-   docker compose --env-file .env -f infra/docker-compose.yml up -d --wait postgres
-   ```
+  ```bash
+  docker compose --env-file .env -f infra/docker-compose.yml down -v
+  bash scripts/gen-dev-secrets.sh
+  docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
+  ```
 
-3. Run the init script inside the running `postgres` container (it is idempotent) to create the roles and transfer ownership of the database and schema `public`:
+  On Windows PowerShell, use `powershell -ExecutionPolicy Bypass -File scripts/gen-dev-secrets.ps1` instead of `gen-dev-secrets.sh`.
 
-   ```bash
-   docker compose --env-file .env -f infra/docker-compose.yml exec -T \
-     postgres bash /docker-entrypoint-initdb.d/02-init-ledger-roles.sh
-   ```
-
-4. Reassign ownership of existing tables, sequences, views, and functions in `public` from the old `POSTGRES_USER` to `LEDGER_MIGRATOR_USER` (replace values from `.env`):
-
-   ```bash
-   docker compose --env-file .env -f infra/docker-compose.yml exec -T \
-     postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-     -v old_owner="$POSTGRES_USER" -v new_owner="$LEDGER_MIGRATOR_USER" <<'EOSQL'
-   SELECT format('REASSIGN OWNED BY %I TO %I', :'old_owner', :'new_owner')
-   \gexec
-   EOSQL
-   ```
-
-   If `REASSIGN OWNED` fails because `${POSTGRES_USER}` owns the `vector` extension (superuser-owned extension), reassign only the tables, sequences, and non-extension functions in `public`:
-
-   ```sql
-   DO $$
-   DECLARE r record;
-   BEGIN
-     FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user LOOP
-       EXECUTE format('ALTER TABLE public.%I OWNER TO ledgerguard_migrator', r.tablename);
-     END LOOP;
-     FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' AND sequenceowner = current_user LOOP
-       EXECUTE format('ALTER SEQUENCE public.%I OWNER TO ledgerguard_migrator', r.sequencename);
-     END LOOP;
-     FOR r IN
-       SELECT p.oid::regprocedure AS sig
-       FROM pg_proc p
-       JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname = 'public'
-         AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
-         AND NOT EXISTS (
-           SELECT 1 FROM pg_depend d
-           WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
-         )
-     LOOP
-       EXECUTE format('ALTER FUNCTION %s OWNER TO ledgerguard_migrator', r.sig);
-     END LOOP;
-   END
-   $$;
-   ```
-
-5. Start the updated stack (runs `ledger-migrate`, then `ledger-grants`, then `ledger` as `ledgerguard_app`):
-
-   ```bash
-   docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
-   ```
-
-6. Run the privilege check script to confirm everything is locked down:
-
-   ```bash
-   node scripts/test-ledger-db-privileges.mjs
-   ```
-
-If you do not need to keep local test data, recreating the volume (`down -v` followed by `up -d --wait`) is simpler.
+- **External PostgreSQL servers:** Use [infra/postgres/prepare-external-postgres.sh](../infra/postgres/prepare-external-postgres.sh) as documented in [docs/EXTERNAL-DATABASES.md](./EXTERNAL-DATABASES.md). It is idempotent and works from a non-superuser admin account with `CREATEDB` and `CREATEROLE` (once `pgvector` is enabled).

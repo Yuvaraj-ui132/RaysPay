@@ -52,7 +52,7 @@ services:
       SPRING_MAIN_WEB_APPLICATION_TYPE: none
       SPRING_MAIN_LAZY_INITIALIZATION: "true"
       SPRING_FLYWAY_ENABLED: "true"
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:-postgres}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}}
       SPRING_DATASOURCE_USERNAME: ${LEDGER_MIGRATOR_USER:-ledgerguard_migrator}
       SPRING_DATASOURCE_PASSWORD: ${LEDGER_MIGRATOR_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
@@ -77,8 +77,10 @@ services:
     volumes:
       - ./postgres/apply-ledger-grants.sh:/opt/ledger/apply-ledger-grants.sh:ro
     environment:
-      PGHOST: postgres
-      PGPORT: "5432"
+      PGHOST: ${LEDGER_DB_HOST:-postgres}
+      PGPORT: ${LEDGER_DB_PORT:-5432}
+      PGSSLMODE: ${LEDGER_DB_SSLMODE:-prefer}
+      PGSSLROOTCERT: ${LEDGER_DB_SSLROOTCERT:-}
       POSTGRES_DB: ${POSTGRES_DB}
       LEDGER_MIGRATOR_USER: ${LEDGER_MIGRATOR_USER:-ledgerguard_migrator}
       LEDGER_MIGRATOR_PASSWORD: ${LEDGER_MIGRATOR_PASSWORD}
@@ -96,7 +98,7 @@ services:
       SPRING_PROFILES_ACTIVE: cloud
       PORT: 8080
       SPRING_FLYWAY_ENABLED: "false"
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:-postgres}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}}
       SPRING_DATASOURCE_USERNAME: ${LEDGER_APP_USER:-ledgerguard_app}
       SPRING_DATASOURCE_PASSWORD: ${LEDGER_APP_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
@@ -183,8 +185,8 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      MONGODB_URI: mongodb://mongo:27017/hookmend?replicaSet=rs0
-      REDIS_URL: redis://redis:6379
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/hookmend?replicaSet=rs0}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       ADMIN_API_TOKEN: ${HOOKMEND_ADMIN_TOKEN}
       OUTGOING_SIGNING_SECRET: ${OUTGOING_SIGNING_SECRET}
       RAYSPAY_INGEST_SECRET: ${RAYSPAY_INGEST_SECRET}
@@ -237,7 +239,7 @@ services:
       - "127.0.0.1:${PAYMENTS_PORT:-8080}:8080"
     environment:
       PORT: 8080
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${PAYMENTS_DB}
+      SPRING_DATASOURCE_URL: ${PAYMENTS_DB_JDBC_URL:-jdbc:postgresql://${PAYMENTS_DB_HOST:-postgres}:${PAYMENTS_DB_PORT:-5432}/${PAYMENTS_DB}}
       SPRING_DATASOURCE_USERNAME: ${PAYMENTS_DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${PAYMENTS_DB_PASSWORD}
       PAYMENTS_ADMIN_TOKEN: ${PAYMENTS_ADMIN_TOKEN}

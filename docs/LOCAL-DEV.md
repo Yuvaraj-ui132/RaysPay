@@ -45,7 +45,7 @@ Built locally from this repo:
 - `services/merchant-receiver` — listens on `http://127.0.0.1:4001` (`MERCHANT_RECEIVER_PORT`).
 - `services/dashboard` — listens on `http://127.0.0.1:3001` (`DASHBOARD_PORT`). See [docs/DASHBOARD.md](./DASHBOARD.md).
 
-On a fresh Postgres volume, `infra/postgres/init/01-init-payments-db.sh` creates the separate `rayspay_payments_test` database and `rayspay_payments` user, and `infra/postgres/init/02-init-ledger-roles.sh` creates the separate non-superuser `ledgerguard_migrator` and `ledgerguard_app` roles. One-shot `ledger-migrate` and `ledger-grants` containers run Flyway and apply table grants before `ledger` starts with `ledgerguard_app`. See [docs/LEDGER-DB-ROLES.md](./LEDGER-DB-ROLES.md) for the exact grant matrix and how to upgrade an existing volume without `down -v`.
+On a fresh Postgres volume, `infra/postgres/init/01-init-payments-db.sh` creates the separate `rayspay_payments_test` database and `rayspay_payments` user, and `infra/postgres/init/02-init-ledger-roles.sh` creates the separate non-superuser `ledgerguard_migrator` and `ledgerguard_app` roles. One-shot `ledger-migrate` and `ledger-grants` containers run Flyway and apply table grants before `ledger` starts with `ledgerguard_app`. See [docs/LEDGER-DB-ROLES.md](./LEDGER-DB-ROLES.md) for the exact grant matrix, and [docs/EXTERNAL-DATABASES.md](./EXTERNAL-DATABASES.md) to use external PostgreSQL, MongoDB, and Redis servers.
 
 ## 3. Run the demo or end-to-end check
 
