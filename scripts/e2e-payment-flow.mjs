@@ -15,7 +15,21 @@ function loadEnv(filePath) {
   return env;
 }
 
-const env = loadEnv(resolve(".env"));
+const ENV_FILE = process.env.RAYSPAY_ENV_FILE || resolve(".env");
+const env = loadEnv(ENV_FILE);
+const COMPOSE_PROJECT = process.env.COMPOSE_PROJECT_NAME || "";
+const COMPOSE_FILES = (process.env.RAYSPAY_COMPOSE_FILES || "infra/docker-compose.yml")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+function composeBaseArgs() {
+  const args = ["compose", "--env-file", ENV_FILE];
+  if (COMPOSE_PROJECT) args.push("-p", COMPOSE_PROJECT);
+  for (const f of COMPOSE_FILES) args.push("-f", f);
+  return args;
+}
+
 const PAYMENTS_URL = `http://127.0.0.1:${env.PAYMENTS_PORT || 8080}`;
 const LEDGER_URL = `http://127.0.0.1:${env.LEDGER_PORT || 8081}`;
 const RECEIVER_URL = `http://127.0.0.1:${env.MERCHANT_RECEIVER_PORT || 4001}`;
@@ -23,7 +37,14 @@ const ADMIN_TOKEN = env.PAYMENTS_ADMIN_TOKEN;
 const LEDGER_JWT_SECRET = env.JWT_SECRET;
 const LEDGER_JWT_ISSUER = env.LEDGERGUARD_SECURITY_JWT_ISSUER || "ledgerguard";
 const DB_USER = env.PAYMENTS_DB_USER;
+const DB_PASSWORD = env.PAYMENTS_DB_PASSWORD;
 const DB_NAME = env.PAYMENTS_DB;
+const DB_HOST = env.PAYMENTS_DB_HOST || "postgres";
+const DB_PORT = env.PAYMENTS_DB_PORT || "5432";
+const DB_SSLMODE = env.PAYMENTS_DB_SSLMODE || "";
+const EXTERNAL_CA_CERT_FILE = process.env.EXTERNAL_CA_CERT_FILE || env.EXTERNAL_CA_CERT_FILE || "";
+const EXTERNAL_DB_NETWORK = process.env.EXTERNAL_DB_NETWORK || env.EXTERNAL_DB_NETWORK || "";
+const USE_EXTERNAL_PG = DB_HOST !== "postgres" || process.env.RAYSPAY_EXTERNAL_DB === "true";
 
 function mintLedgerJwt(sub, roles) {
   const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url");
@@ -47,14 +68,42 @@ async function httpJson(url, options = {}) {
 }
 
 function psqlQuery(sql) {
+  if (USE_EXTERNAL_PG) {
+    const args = ["run", "--rm"];
+    if (EXTERNAL_DB_NETWORK) args.push("--network", EXTERNAL_DB_NETWORK);
+    args.push("-e", "PGPASSWORD");
+    if (DB_SSLMODE) args.push("-e", `PGSSLMODE=${DB_SSLMODE}`);
+    if (EXTERNAL_CA_CERT_FILE) {
+      args.push("-v", `${EXTERNAL_CA_CERT_FILE}:/etc/ssl/rayspay/ca.crt:ro`);
+      args.push("-e", "PGSSLROOTCERT=/etc/ssl/rayspay/ca.crt");
+    }
+    args.push(
+      "pgvector/pgvector:0.8.7-pg16",
+      "psql",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-h",
+      DB_HOST,
+      "-p",
+      DB_PORT,
+      "-U",
+      DB_USER,
+      "-d",
+      DB_NAME,
+      "-t",
+      "-A",
+      "-c",
+      sql
+    );
+    return execFileSync("docker", args, {
+      encoding: "utf8",
+      env: { ...process.env, PGPASSWORD: DB_PASSWORD }
+    }).trim();
+  }
   return execFileSync(
     "docker",
     [
-      "compose",
-      "--env-file",
-      ".env",
-      "-f",
-      "infra/docker-compose.yml",
+      ...composeBaseArgs(),
       "exec",
       "-T",
       "postgres",
@@ -153,11 +202,7 @@ function readRandomPicksInSimulator(seed, ids) {
   const out = execFileSync(
     "docker",
     [
-      "compose",
-      "--env-file",
-      ".env",
-      "-f",
-      "infra/docker-compose.yml",
+      ...composeBaseArgs(),
       "exec",
       "-T",
       "simulator",
@@ -279,7 +324,7 @@ async function main() {
   const seed = env.SIMULATOR_SEED || "rayspay-default-seed";
   const fixedIds = Array.from({ length: 20 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
   const run1 = readRandomPicksInSimulator(seed, fixedIds);
-  execFileSync("docker", ["compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", "restart", "simulator"], {
+  execFileSync("docker", [...composeBaseArgs(), "restart", "simulator"], {
     stdio: "inherit"
   });
   // Wait briefly for simulator health
@@ -334,12 +379,12 @@ async function main() {
   console.log("PASS: receiver got all 4 payment events once per eventId with valid signatures");
 
   // 9. Receiver down -> hookmend retries -> arrives once receiver is back
-  execFileSync("docker", ["compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", "stop", "merchant-receiver"], {
+  execFileSync("docker", [...composeBaseArgs(), "stop", "merchant-receiver"], {
     stdio: "inherit"
   });
   const pRecvDown = await createPayment(apiKey, 2_500);
   await new Promise((r) => setTimeout(r, 2_000));
-  execFileSync("docker", ["compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", "start", "merchant-receiver"], {
+  execFileSync("docker", [...composeBaseArgs(), "start", "merchant-receiver"], {
     stdio: "inherit"
   });
   const retriedEvents = await waitForReceiverEvents(pRecvDown, ["payment.created"], 30_000);
@@ -347,7 +392,7 @@ async function main() {
   console.log("PASS: receiver downtime retried by hookmend and delivered after recovery");
 
   // 10. hookmend down -> outbox keeps row PENDING -> delivers once hookmend returns
-  execFileSync("docker", ["compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", "stop", "hookmend"], {
+  execFileSync("docker", [...composeBaseArgs(), "stop", "hookmend"], {
     stdio: "inherit"
   });
   const pHmDown = await createPayment(apiKey, 3_500);
@@ -356,7 +401,7 @@ async function main() {
     `SELECT status FROM outbox_events WHERE aggregate_id = '${pHmDown}' AND event_type = 'payment.created'`
   );
   assert.equal(pendingStatus, "PENDING", `expected outbox PENDING while hookmend stopped, got ${pendingStatus}`);
-  execFileSync("docker", ["compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", "start", "hookmend"], {
+  execFileSync("docker", [...composeBaseArgs(), "start", "hookmend"], {
     stdio: "inherit"
   });
   const recoveredEvents = await waitForReceiverEvents(pHmDown, ["payment.created"], 45_000);

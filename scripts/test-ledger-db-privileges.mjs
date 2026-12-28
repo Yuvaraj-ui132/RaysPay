@@ -30,6 +30,12 @@ const LEDGER_JWT_SECRET = env.JWT_SECRET;
 const LEDGER_JWT_ISSUER = env.LEDGERGUARD_SECURITY_JWT_ISSUER || "ledgerguard";
 
 const LEDGER_DB = env.POSTGRES_DB;
+const LEDGER_DB_HOST = env.LEDGER_DB_HOST || "postgres";
+const LEDGER_DB_PORT = env.LEDGER_DB_PORT || "5432";
+const LEDGER_DB_SSLMODE = env.LEDGER_DB_SSLMODE || "";
+const EXTERNAL_CA_CERT_FILE = process.env.EXTERNAL_CA_CERT_FILE || env.EXTERNAL_CA_CERT_FILE || "";
+const EXTERNAL_DB_NETWORK = process.env.EXTERNAL_DB_NETWORK || env.EXTERNAL_DB_NETWORK || "";
+const USE_EXTERNAL_PG = LEDGER_DB_HOST !== "postgres" || process.env.RAYSPAY_EXTERNAL_DB === "true";
 const MIGRATOR_USER = env.LEDGER_MIGRATOR_USER || "ledgerguard_migrator";
 const MIGRATOR_PASSWORD = env.LEDGER_MIGRATOR_PASSWORD;
 const APP_USER = env.LEDGER_APP_USER || "ledgerguard_app";
@@ -48,27 +54,59 @@ function composeArgs() {
 }
 
 function psqlExec({ user, password, sql, allowFailure = false }) {
-  const cmdArgs = [
-    ...composeArgs(),
-    "exec",
-    "-T",
-    "-e",
-    `PGPASSWORD=${password}`,
-    "postgres",
-    "psql",
-    "-v",
-    "ON_ERROR_STOP=1",
-    "-U",
-    user,
-    "-d",
-    LEDGER_DB,
-    "-t",
-    "-A",
-    "-c",
-    sql
-  ];
+  const cmdArgs = USE_EXTERNAL_PG
+    ? [
+        "run",
+        "--rm",
+        ...(EXTERNAL_DB_NETWORK ? ["--network", EXTERNAL_DB_NETWORK] : []),
+        "-e",
+        "PGPASSWORD",
+        ...(LEDGER_DB_SSLMODE ? ["-e", `PGSSLMODE=${LEDGER_DB_SSLMODE}`] : []),
+        ...(EXTERNAL_CA_CERT_FILE
+          ? ["-v", `${EXTERNAL_CA_CERT_FILE}:/etc/ssl/rayspay/ca.crt:ro`, "-e", "PGSSLROOTCERT=/etc/ssl/rayspay/ca.crt"]
+          : []),
+        "pgvector/pgvector:0.8.7-pg16",
+        "psql",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-h",
+        LEDGER_DB_HOST,
+        "-p",
+        LEDGER_DB_PORT,
+        "-U",
+        user,
+        "-d",
+        LEDGER_DB,
+        "-t",
+        "-A",
+        "-c",
+        sql
+      ]
+    : [
+        ...composeArgs(),
+        "exec",
+        "-T",
+        "-e",
+        "PGPASSWORD",
+        "postgres",
+        "psql",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-U",
+        user,
+        "-d",
+        LEDGER_DB,
+        "-t",
+        "-A",
+        "-c",
+        sql
+      ];
   try {
-    const out = execFileSync("docker", cmdArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const out = execFileSync("docker", cmdArgs, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, PGPASSWORD: password }
+    }).trim();
     return { ok: true, out, err: "" };
   } catch (e) {
     const err = String(e.stderr || e.message || "");

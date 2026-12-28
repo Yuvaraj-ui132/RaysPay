@@ -8,6 +8,9 @@ set -euo pipefail
 
 PGHOST="${PGHOST:-postgres}"
 PGPORT="${PGPORT:-5432}"
+if [ -z "${PGSSLROOTCERT:-}" ]; then
+  unset PGSSLROOTCERT
+fi
 
 export PGPASSWORD="${LEDGER_MIGRATOR_PASSWORD}"
 trap 'unset PGPASSWORD' EXIT
