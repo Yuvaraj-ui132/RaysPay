@@ -31,6 +31,11 @@ while [ "${audit_secret}" = "${jwt_secret}" ]; do
   audit_secret="$(gen_hex_32)"
 done
 db_password="$(gen_hex_24)"
+ledger_migrator_password="$(gen_hex_24)"
+ledger_app_password="$(gen_hex_24)"
+while [ "${ledger_app_password}" = "${ledger_migrator_password}" ]; do
+  ledger_app_password="$(gen_hex_24)"
+done
 payments_db_password="$(gen_hex_24)"
 payments_admin_token="$(gen_hex_32)"
 payments_processor_secret="$(gen_hex_32)"
@@ -59,6 +64,10 @@ LEDGER_BASE_URL=http://127.0.0.1:8081
 POSTGRES_DB=rayspay_ledger_test
 POSTGRES_USER=rayspay_ledger
 POSTGRES_PASSWORD=${db_password}
+LEDGER_MIGRATOR_USER=ledgerguard_migrator
+LEDGER_MIGRATOR_PASSWORD=${ledger_migrator_password}
+LEDGER_APP_USER=ledgerguard_app
+LEDGER_APP_PASSWORD=${ledger_app_password}
 
 JWT_SECRET=${jwt_secret}
 AUDIT_HMAC_SECRET=${audit_secret}

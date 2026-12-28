@@ -24,6 +24,10 @@ services:
       PAYMENTS_DB: ${PAYMENTS_DB}
       PAYMENTS_DB_USER: ${PAYMENTS_DB_USER}
       PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD}
+      LEDGER_MIGRATOR_USER: ${LEDGER_MIGRATOR_USER:-ledgerguard_migrator}
+      LEDGER_MIGRATOR_PASSWORD: ${LEDGER_MIGRATOR_PASSWORD}
+      LEDGER_APP_USER: ${LEDGER_APP_USER:-ledgerguard_app}
+      LEDGER_APP_PASSWORD: ${LEDGER_APP_PASSWORD}
     volumes:
       - rayspay_ledger_pgdata:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
@@ -34,20 +38,67 @@ services:
       retries: 10
       start_period: 5s
 
+  ledger-migrate:
+    image: *ledger_image
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["sh", "/opt/ledger/run-ledger-migrate.sh"]
+    volumes:
+      - ./postgres/run-ledger-migrate.sh:/opt/ledger/run-ledger-migrate.sh:ro
+    environment:
+      SPRING_PROFILES_ACTIVE: cloud
+      SPRING_MAIN_WEB_APPLICATION_TYPE: none
+      SPRING_MAIN_LAZY_INITIALIZATION: "true"
+      SPRING_FLYWAY_ENABLED: "true"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${LEDGER_MIGRATOR_USER:-ledgerguard_migrator}
+      SPRING_DATASOURCE_PASSWORD: ${LEDGER_MIGRATOR_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET}
+      LEDGERGUARD_SECURITY_JWT_ISSUER: ${LEDGERGUARD_SECURITY_JWT_ISSUER:-ledgerguard}
+      LEDGERGUARD_DEV_AUTH_ENABLED: "false"
+      LEDGERGUARD_OUTBOX_ENABLED: "false"
+      LEDGERGUARD_OUTBOX_SCHEDULING_ENABLED: "false"
+      KAFKA_ENABLED: "false"
+      LEDGERGUARD_OUTBOX_KAFKA_ENABLED: "false"
+      LEDGERGUARD_TRIAGE_AI_ENABLED: "false"
+      SPRING_AI_CHAT_MODEL: none
+      OPENAI_API_KEY: disabled
+
+  ledger-grants:
+    image: *postgres_image
+    restart: "no"
+    depends_on:
+      ledger-migrate:
+        condition: service_completed_successfully
+    entrypoint: ["bash", "/opt/ledger/apply-ledger-grants.sh"]
+    volumes:
+      - ./postgres/apply-ledger-grants.sh:/opt/ledger/apply-ledger-grants.sh:ro
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      LEDGER_MIGRATOR_USER: ${LEDGER_MIGRATOR_USER:-ledgerguard_migrator}
+      LEDGER_MIGRATOR_PASSWORD: ${LEDGER_MIGRATOR_PASSWORD}
+      LEDGER_APP_USER: ${LEDGER_APP_USER:-ledgerguard_app}
+
   ledger:
     image: *ledger_image
     restart: unless-stopped
     depends_on:
-      postgres:
-        condition: service_healthy
+      ledger-grants:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${LEDGER_PORT:-8081}:8080"
     environment:
       SPRING_PROFILES_ACTIVE: cloud
       PORT: 8080
+      SPRING_FLYWAY_ENABLED: "false"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
-      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_DATASOURCE_USERNAME: ${LEDGER_APP_USER:-ledgerguard_app}
+      SPRING_DATASOURCE_PASSWORD: ${LEDGER_APP_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET}
       LEDGERGUARD_SECURITY_JWT_ISSUER: ${LEDGERGUARD_SECURITY_JWT_ISSUER:-ledgerguard}
