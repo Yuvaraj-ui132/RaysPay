@@ -155,11 +155,15 @@ async function main() {
   const ledgerUrl = `http://127.0.0.1:${ledgerPort}`;
   const receiverUrl = `http://127.0.0.1:${receiverPort}`;
   const adminToken = process.env.PAYMENTS_ADMIN_TOKEN || "";
+  const receiverAdminToken = process.env.RECEIVER_ADMIN_TOKEN || "";
   const jwtSecret = process.env.JWT_SECRET || "";
   const jwtIssuer = process.env.LEDGERGUARD_SECURITY_JWT_ISSUER || "ledgerguard";
 
   if (!adminToken || adminToken.length < 24) {
     fail(`PAYMENTS_ADMIN_TOKEN is missing or too short in .env. ${GEN_SECRETS_MSG}`);
+  }
+  if (!receiverAdminToken || receiverAdminToken.length < 24) {
+    fail(`RECEIVER_ADMIN_TOKEN is missing or too short in .env. ${GEN_SECRETS_MSG}`);
   }
   if (Buffer.byteLength(jwtSecret, "utf8") < 32) {
     fail(`JWT_SECRET is missing or too short in .env. ${GEN_SECRETS_MSG}`);
@@ -200,6 +204,21 @@ async function main() {
   });
   if (epRes.status !== 201) {
     fail(`Could not register webhook endpoint (HTTP ${epRes.status}).`);
+  }
+  const outgoingSecret = epRes.json?.outgoingSecret;
+  if (typeof outgoingSecret !== "string" || outgoingSecret.length < 24) {
+    fail("Payments service did not return a per-merchant outgoingSecret (ensure Hookmend has OUTGOING_SECRETS_KEY set and Rays is v0.4.0+).");
+  }
+  const recvSecRes = await requestJson(`${receiverUrl}/internal/merchants/${merchantId}/webhook-secret`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Receiver-Admin-Token": receiverAdminToken
+    },
+    body: JSON.stringify({ secret: outgoingSecret })
+  });
+  if (recvSecRes.status !== 200) {
+    fail(`Could not register webhook secret with merchant-receiver (HTTP ${recvSecRes.status}).`);
   }
   console.log(`   Registered demo webhook endpoint (hookmend source: ${epRes.json.hookmendSlug})`);
 

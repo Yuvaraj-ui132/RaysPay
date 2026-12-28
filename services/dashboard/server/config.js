@@ -78,6 +78,7 @@ export function loadConfig(env = process.env) {
   const receiverBaseUrl = requireUrl(env, "RECEIVER_BASE_URL");
   const webhookTargetUrl = requireUrl(env, "DASHBOARD_WEBHOOK_URL");
   const paymentsAdminToken = requireSecret(env, "PAYMENTS_ADMIN_TOKEN", 24);
+  const receiverAdminToken = requireSecret(env, "RECEIVER_ADMIN_TOKEN", 24);
 
   return {
     port: parsePositiveInt(env, "PORT", 3001),
@@ -85,6 +86,7 @@ export function loadConfig(env = process.env) {
     receiverBaseUrl,
     webhookTargetUrl,
     paymentsAdminToken,
+    receiverAdminToken,
     pollIntervalMs: parsePositiveInt(env, "DASHBOARD_POLL_INTERVAL_MS", 3000),
     balanceRetryCooldownMs: parsePositiveInt(env, "DASHBOARD_BALANCE_RETRY_COOLDOWN_MS", 15000),
     keepAliveMs: parsePositiveInt(env, "DASHBOARD_SSE_KEEPALIVE_MS", 15000),

@@ -128,9 +128,18 @@ describe("dashboard config fail-closed rules", () => {
         PAYMENTS_BASE_URL: "http://payments:8080",
         RECEIVER_BASE_URL: "http://receiver:4001",
         DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
-        PAYMENTS_ADMIN_TOKEN: "change-me"
+        PAYMENTS_ADMIN_TOKEN: "change-me",
+        RECEIVER_ADMIN_TOKEN: "receiver-admin-token-at-least-24-chars"
       })
     ).toThrow(/change-me/);
+    expect(() =>
+      loadConfig({
+        PAYMENTS_BASE_URL: "http://payments:8080",
+        RECEIVER_BASE_URL: "http://receiver:4001",
+        DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
+        PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN
+      })
+    ).toThrow(/RECEIVER_ADMIN_TOKEN/);
   });
 
   it("loads without LEDGER_JWT_SECRET or LEDGER_BASE_URL and defaults pollIntervalMs to 3000 ms", () => {
@@ -138,7 +147,8 @@ describe("dashboard config fail-closed rules", () => {
       PAYMENTS_BASE_URL: "http://payments:8080",
       RECEIVER_BASE_URL: "http://receiver:4001",
       DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
-      PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN
+      PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN,
+      RECEIVER_ADMIN_TOKEN: "receiver-admin-token-at-least-24-chars"
     });
     expect(cfg.pollIntervalMs).toBe(3000);
     expect(cfg.balanceRetryCooldownMs).toBe(15000);
@@ -151,6 +161,7 @@ describe("dashboard config fail-closed rules", () => {
       RECEIVER_BASE_URL: "http://receiver:4001",
       DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
       PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN,
+      RECEIVER_ADMIN_TOKEN: "receiver-admin-token-at-least-24-chars",
       DASHBOARD_ALLOWED_HOSTS: "localhost, 127.0.0.1, Dashboard.Internal"
     });
     expect(custom.allowedHosts).toEqual(["localhost", "127.0.0.1", "dashboard.internal"]);
