@@ -8,8 +8,13 @@ set -euo pipefail
 
 PGHOST="${PGHOST:-postgres}"
 PGPORT="${PGPORT:-5432}"
+# When no custom CA file is given with verify-full/verify-ca, explicitly select
+# the OS trust store instead of libpq's default ~/.postgresql/root.crt path.
 if [ -z "${PGSSLROOTCERT:-}" ]; then
-  unset PGSSLROOTCERT
+  case "${PGSSLMODE:-}" in
+    verify-full|verify-ca) export PGSSLROOTCERT="system" ;;
+    *) unset PGSSLROOTCERT ;;
+  esac
 fi
 
 export PGPASSWORD="${LEDGER_MIGRATOR_PASSWORD}"

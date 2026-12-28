@@ -44,6 +44,7 @@ const DB_PORT = env.PAYMENTS_DB_PORT || "5432";
 const DB_SSLMODE = env.PAYMENTS_DB_SSLMODE || "";
 const EXTERNAL_CA_CERT_FILE = process.env.EXTERNAL_CA_CERT_FILE || env.EXTERNAL_CA_CERT_FILE || "";
 const EXTERNAL_DB_NETWORK = process.env.EXTERNAL_DB_NETWORK || env.EXTERNAL_DB_NETWORK || "";
+const PSQL_CLIENT_IMAGE = process.env.RAYSPAY_PSQL_CLIENT_IMAGE || "rayspay-psql-client:pg16";
 const USE_EXTERNAL_PG = DB_HOST !== "postgres" || process.env.RAYSPAY_EXTERNAL_DB === "true";
 
 function mintLedgerJwt(sub, roles) {
@@ -76,9 +77,11 @@ function psqlQuery(sql) {
     if (EXTERNAL_CA_CERT_FILE) {
       args.push("-v", `${EXTERNAL_CA_CERT_FILE}:/etc/ssl/rayspay/ca.crt:ro`);
       args.push("-e", "PGSSLROOTCERT=/etc/ssl/rayspay/ca.crt");
+    } else if (DB_SSLMODE === "verify-full" || DB_SSLMODE === "verify-ca") {
+      args.push("-e", "PGSSLROOTCERT=system");
     }
     args.push(
-      "pgvector/pgvector:0.8.7-pg16",
+      PSQL_CLIENT_IMAGE,
       "psql",
       "-v",
       "ON_ERROR_STOP=1",

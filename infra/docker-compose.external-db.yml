@@ -19,7 +19,10 @@ services:
     profiles: ["bundled-db-disabled"]
 
   external-db-check-pg:
-    image: pgvector/pgvector:0.8.7-pg16
+    image: rayspay-psql-client:pg16
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile.psql-client
     restart: "no"
     entrypoint: ["bash", "/opt/check/check-external-postgres.sh"]
     volumes:
@@ -55,18 +58,22 @@ services:
       external-db-check-pg:
         condition: service_completed_successfully
     environment:
-      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}?sslmode=${LEDGER_DB_SSLMODE:-verify-full}}
+      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}?sslmode=${LEDGER_DB_SSLMODE:-verify-full}&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory}
 
   ledger-grants:
+    image: rayspay-psql-client:pg16
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile.psql-client
     environment:
       PGHOST: ${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}
       PGPORT: ${LEDGER_DB_PORT:-5432}
       PGSSLMODE: ${LEDGER_DB_SSLMODE:-verify-full}
-      PGSSLROOTCERT: ${LEDGER_DB_SSLROOTCERT:-}
+      PGSSLROOTCERT: ${LEDGER_DB_SSLROOTCERT:-system}
 
   ledger:
     environment:
-      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}?sslmode=${LEDGER_DB_SSLMODE:-verify-full}}
+      SPRING_DATASOURCE_URL: ${LEDGER_DB_JDBC_URL:-jdbc:postgresql://${LEDGER_DB_HOST:?LEDGER_DB_HOST must be set}:${LEDGER_DB_PORT:-5432}/${POSTGRES_DB}?sslmode=${LEDGER_DB_SSLMODE:-verify-full}&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory}
 
   hookmend:
     depends_on: !override
@@ -87,4 +94,4 @@ services:
       hookmend:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: ${PAYMENTS_DB_JDBC_URL:-jdbc:postgresql://${PAYMENTS_DB_HOST:?PAYMENTS_DB_HOST must be set}:${PAYMENTS_DB_PORT:-5432}/${PAYMENTS_DB}?sslmode=${PAYMENTS_DB_SSLMODE:-verify-full}}
+      SPRING_DATASOURCE_URL: ${PAYMENTS_DB_JDBC_URL:-jdbc:postgresql://${PAYMENTS_DB_HOST:?PAYMENTS_DB_HOST must be set}:${PAYMENTS_DB_PORT:-5432}/${PAYMENTS_DB}?sslmode=${PAYMENTS_DB_SSLMODE:-verify-full}&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory}

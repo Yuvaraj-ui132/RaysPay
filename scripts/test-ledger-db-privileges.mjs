@@ -35,6 +35,7 @@ const LEDGER_DB_PORT = env.LEDGER_DB_PORT || "5432";
 const LEDGER_DB_SSLMODE = env.LEDGER_DB_SSLMODE || "";
 const EXTERNAL_CA_CERT_FILE = process.env.EXTERNAL_CA_CERT_FILE || env.EXTERNAL_CA_CERT_FILE || "";
 const EXTERNAL_DB_NETWORK = process.env.EXTERNAL_DB_NETWORK || env.EXTERNAL_DB_NETWORK || "";
+const PSQL_CLIENT_IMAGE = process.env.RAYSPAY_PSQL_CLIENT_IMAGE || "rayspay-psql-client:pg16";
 const USE_EXTERNAL_PG = LEDGER_DB_HOST !== "postgres" || process.env.RAYSPAY_EXTERNAL_DB === "true";
 const MIGRATOR_USER = env.LEDGER_MIGRATOR_USER || "ledgerguard_migrator";
 const MIGRATOR_PASSWORD = env.LEDGER_MIGRATOR_PASSWORD;
@@ -64,8 +65,10 @@ function psqlExec({ user, password, sql, allowFailure = false }) {
         ...(LEDGER_DB_SSLMODE ? ["-e", `PGSSLMODE=${LEDGER_DB_SSLMODE}`] : []),
         ...(EXTERNAL_CA_CERT_FILE
           ? ["-v", `${EXTERNAL_CA_CERT_FILE}:/etc/ssl/rayspay/ca.crt:ro`, "-e", "PGSSLROOTCERT=/etc/ssl/rayspay/ca.crt"]
-          : []),
-        "pgvector/pgvector:0.8.7-pg16",
+          : LEDGER_DB_SSLMODE === "verify-full" || LEDGER_DB_SSLMODE === "verify-ca"
+            ? ["-e", "PGSSLROOTCERT=system"]
+            : []),
+        PSQL_CLIENT_IMAGE,
         "psql",
         "-v",
         "ON_ERROR_STOP=1",

@@ -34,7 +34,13 @@ Use [infra/postgres/prepare-external-postgres.sh](../infra/postgres/prepare-exte
 
 Supply passwords via environment variables (never print them or pass them as CLI arguments).
 
-**Bash (public CA certificate):**
+First build the small `psql` client image ([infra/postgres/Dockerfile.psql-client](../infra/postgres/Dockerfile.psql-client)) because the upstream `pgvector/pgvector:0.8.7-pg16` image does **not** ship Debian `ca-certificates`:
+
+```bash
+docker build -t rayspay-psql-client:pg16 -f infra/postgres/Dockerfile.psql-client infra/postgres
+```
+
+**Bash (public CA certificate — uses `sslrootcert=system` automatically):**
 
 ```bash
 export PGHOST="pg.example.internal"
@@ -53,13 +59,13 @@ docker run --rm \
   -e PAYMENTS_DB_USER -e PAYMENTS_DB_PASSWORD \
   -e LEDGER_MIGRATOR_USER -e LEDGER_MIGRATOR_PASSWORD \
   -e LEDGER_APP_USER -e LEDGER_APP_PASSWORD \
-  pgvector/pgvector:0.8.7-pg16 bash /opt/prep.sh
+  rayspay-psql-client:pg16 bash /opt/prep.sh
 unset PGADMIN_PASSWORD
 ```
 
 If your server uses a private or self-signed CA certificate, add `-v "/path/to/ca.crt:/certs/ca.crt:ro" -e PGSSLROOTCERT=/certs/ca.crt` to the `docker run` command (ensure the file is readable, e.g. `chmod 644`).
 
-**Windows PowerShell (public CA certificate):**
+**Windows PowerShell (public CA certificate — uses `sslrootcert=system` automatically):**
 
 ```powershell
 $env:PGHOST = "pg.example.internal"
@@ -82,7 +88,7 @@ docker run --rm `
   -e PAYMENTS_DB_USER -e PAYMENTS_DB_PASSWORD `
   -e LEDGER_MIGRATOR_USER -e LEDGER_MIGRATOR_PASSWORD `
   -e LEDGER_APP_USER -e LEDGER_APP_PASSWORD `
-  pgvector/pgvector:0.8.7-pg16 bash /opt/prep.sh
+  rayspay-psql-client:pg16 bash /opt/prep.sh
 Remove-Item Env:PGADMIN_PASSWORD
 ```
 
@@ -123,8 +129,19 @@ REDIS_URL=rediss://default:<pass>@redis.example.internal:6379
 ```
 
 Notes:
-- Leave `LEDGER_DB_JDBC_URL` / `PAYMENTS_DB_JDBC_URL` unset unless you need extra pgjdbc parameters; the Compose overrides construct `jdbc:postgresql://...` with `sslmode=verify-full` (and `sslrootcert=/etc/ssl/rayspay/ca.crt` when using `docker-compose.external-db-ca.yml`).
+- Leave `LEDGER_DB_JDBC_URL` / `PAYMENTS_DB_JDBC_URL` unset unless you need extra pgjdbc parameters:
+  - In public-CA mode (`docker-compose.external-db.yml`), Java services use `sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory` (JVM `cacerts` trust store, hostname still verified by `PgjdbcHostnameVerifier`), and libpq scripts (`prepare-external-postgres.sh`, `check-external-postgres.sh`, `apply-ledger-grants.sh`, test scripts) default `PGSSLROOTCERT=system`.
+  - In custom-CA mode (`docker-compose.external-db-ca.yml`), `sslrootcert=/etc/ssl/rayspay/ca.crt` is used instead for both pgjdbc and libpq.
 - When using `docker-compose.external-db.yml`, the bundled `postgres`, `mongo`, and `redis` services are assigned the `bundled-db-disabled` profile and do not start.
+
+### Container CA Trust Stores
+
+| Image | System CA bundle (`/etc/ssl/certs/ca-certificates.crt`) | Runtime trust store |
+|:---|:---|:---|
+| `pgvector/pgvector:0.8.7-pg16` | **Missing** (`ca-certificates` not installed) | Use `rayspay-psql-client:pg16` (`infra/postgres/Dockerfile.psql-client`, 148 CA certs) for external `psql` clients |
+| `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.2` | Present (112 certs) | JVM `cacerts`: 117 trusted entries (`DefaultJavaSSLFactory`) |
+| `ghcr.io/yuvaraj-ui132/rays-payments:v0.3.3` | Present (112 certs) | JVM `cacerts`: 117 trusted entries (`DefaultJavaSSLFactory`) |
+| `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` | Present (118 certs) | Node `tls.rootCertificates`: 118 entries |
 
 ---
 
@@ -188,7 +205,7 @@ docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compo
 
 ## 4. Run Verification Scripts Against External Databases
 
-Both scripts detect `PAYMENTS_DB_HOST` / `LEDGER_DB_HOST` != `postgres` and run `psql` in a disposable `pgvector/pgvector:0.8.7-pg16` container instead of `docker compose exec postgres`. If the databases are on a separate Docker network, set `EXTERNAL_DB_NETWORK` (and `RAYSPAY_COMPOSE_FILES` if using overrides).
+Both scripts detect `PAYMENTS_DB_HOST` / `LEDGER_DB_HOST` != `postgres` and run `psql` in `rayspay-psql-client:pg16` (built automatically by `docker-compose.external-db.yml`; override with `RAYSPAY_PSQL_CLIENT_IMAGE`), defaulting `PGSSLROOTCERT=system` when no `EXTERNAL_CA_CERT_FILE` is set. If the databases are on a separate Docker network, set `EXTERNAL_DB_NETWORK` (and `RAYSPAY_COMPOSE_FILES` if using overrides).
 
 **Bash:**
 

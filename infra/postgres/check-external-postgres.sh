@@ -26,7 +26,10 @@ export PGSSLMODE="${LEDGER_DB_SSLMODE}"
 if [ -n "${LEDGER_DB_SSLROOTCERT:-}" ]; then
   export PGSSLROOTCERT="${LEDGER_DB_SSLROOTCERT}"
 else
-  unset PGSSLROOTCERT
+  case "${LEDGER_DB_SSLMODE}" in
+    verify-full|verify-ca) export PGSSLROOTCERT="system" ;;
+    *) unset PGSSLROOTCERT ;;
+  esac
 fi
 export PGPASSWORD="${LEDGER_MIGRATOR_PASSWORD}"
 
@@ -58,7 +61,10 @@ export PGSSLMODE="${PAYMENTS_DB_SSLMODE}"
 if [ -n "${PAYMENTS_DB_SSLROOTCERT:-}" ]; then
   export PGSSLROOTCERT="${PAYMENTS_DB_SSLROOTCERT}"
 else
-  unset PGSSLROOTCERT
+  case "${PAYMENTS_DB_SSLMODE}" in
+    verify-full|verify-ca) export PGSSLROOTCERT="system" ;;
+    *) unset PGSSLROOTCERT ;;
+  esac
 fi
 export PGPASSWORD="${PAYMENTS_DB_PASSWORD}"
 

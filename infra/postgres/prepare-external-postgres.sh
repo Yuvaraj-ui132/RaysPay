@@ -8,6 +8,8 @@ set -euo pipefail
 #   - LEDGER_APP_USER   non-owner runtime role (grants applied by ledger-grants)
 #
 # Never prints passwords or connection strings.
+# Uses PGSSLROOTCERT=system when PGSSLMODE is verify-full/verify-ca and no custom
+# CA file is set (run with rayspay-psql-client:pg16 so ca-certificates is present).
 
 : "${PGHOST:?PGHOST must be set}"
 : "${PGADMIN_USER:?PGADMIN_USER must be set}"
@@ -25,7 +27,10 @@ PGPORT="${PGPORT:-5432}"
 PGADMIN_DB="${PGADMIN_DB:-postgres}"
 export PGSSLMODE="${PGSSLMODE:-verify-full}"
 if [ -z "${PGSSLROOTCERT:-}" ]; then
-  unset PGSSLROOTCERT
+  case "${PGSSLMODE}" in
+    verify-full|verify-ca) export PGSSLROOTCERT="system" ;;
+    *) unset PGSSLROOTCERT ;;
+  esac
 fi
 
 if [ "${POSTGRES_DB}" = "${PAYMENTS_DB}" ]; then
