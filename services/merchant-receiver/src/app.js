@@ -1,10 +1,15 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 
 const SIG_RE = /^sha256=[0-9a-f]{64}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_ADMIN_BODY_BYTES = 16 * 1024;
 const HOST_IPV6_RE = /^\[([0-9a-fA-F:]+)\](?::([1-9]\d{0,4}))?$/;
 const HOST_NAME_RE = /^([A-Za-z0-9.-]+)(?::([1-9]\d{0,4}))?$/;
+const SECRET_REGISTER_RE = /^\/internal\/merchants\/([^/]+)\/webhook-secret$/;
 
 export const DEFAULT_ALLOWED_HOSTS = Object.freeze([
   "localhost",
@@ -41,6 +46,26 @@ export function isAllowedHost(hostHeader, allowedHosts = DEFAULT_ALLOWED_HOSTS) 
   return normalized.has(hostname);
 }
 
+function validateSecret(secret, label) {
+  if (typeof secret !== "string" || secret.trim().length === 0) {
+    throw new Error(`Fail-closed: ${label} is required`);
+  }
+  const trimmed = secret.trim();
+  if (trimmed.toLowerCase() === "change-me" || Buffer.byteLength(trimmed, "utf8") < 24) {
+    throw new Error(`Fail-closed: ${label} must be >= 24 bytes and not 'change-me'`);
+  }
+  return trimmed;
+}
+
+function safeTokenEquals(expected, provided) {
+  if (typeof provided !== "string" || provided.length === 0) {
+    return false;
+  }
+  const a = createHash("sha256").update(expected, "utf8").digest();
+  const b = createHash("sha256").update(provided, "utf8").digest();
+  return timingSafeEqual(a, b);
+}
+
 export function signOutgoing(secret, timestampMs, eventId, rawBodyBuffer) {
   const mac = createHmac("sha256", secret);
   mac.update(`${timestampMs}.${eventId}.`, "utf8");
@@ -57,6 +82,9 @@ export function verifyWebhookSignature({
   toleranceMs = 300_000,
   nowMs = Date.now()
 }) {
+  if (!secret) {
+    return { ok: false, reason: "unknown_merchant_secret" };
+  }
   if (!timestampHeader || !eventIdHeader || !signatureHeader) {
     return { ok: false, reason: "missing_headers" };
   }
@@ -79,6 +107,40 @@ export function verifyWebhookSignature({
     return { ok: false, reason: "signature_mismatch" };
   }
   return { ok: true, timestampMs: tsNum };
+}
+
+function loadMerchantSecrets(secretsFile) {
+  const map = new Map();
+  if (!secretsFile || !fs.existsSync(secretsFile)) {
+    return map;
+  }
+  const raw = fs.readFileSync(secretsFile, "utf8");
+  if (!raw.trim()) {
+    return map;
+  }
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Fail-closed: RECEIVER_SECRETS_FILE must contain a JSON object");
+  }
+  for (const [merchantId, secret] of Object.entries(parsed)) {
+    if (!UUID_RE.test(merchantId)) {
+      throw new Error("Fail-closed: RECEIVER_SECRETS_FILE contains an invalid merchantId");
+    }
+    map.set(merchantId.toLowerCase(), validateSecret(secret, "stored merchant secret"));
+  }
+  return map;
+}
+
+function saveMerchantSecrets(secretsFile, map) {
+  if (!secretsFile) {
+    return;
+  }
+  const dir = path.dirname(secretsFile);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const obj = Object.fromEntries(map.entries());
+  const tmpFile = `${secretsFile}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(obj), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmpFile, secretsFile);
 }
 
 function sendJson(res, status, obj) {
@@ -109,15 +171,14 @@ function readRawBody(req, limitBytes) {
 }
 
 export function createReceiverServer({
-  signingSecret,
+  adminToken,
+  secretsFile = null,
   maxEvents = 1000,
   toleranceMs = 300_000,
   allowedHosts = DEFAULT_ALLOWED_HOSTS,
   now = Date.now
 }) {
-  if (!signingSecret || signingSecret.length < 24 || signingSecret.toLowerCase() === "change-me") {
-    throw new Error("Fail-closed: OUTGOING_SIGNING_SECRET must be >= 24 chars and not 'change-me'");
-  }
+  const validatedAdminToken = validateSecret(adminToken, "RECEIVER_ADMIN_TOKEN");
   if (!Number.isInteger(maxEvents) || maxEvents < 1) {
     throw new Error("RECEIVER_MAX_EVENTS must be an integer >= 1");
   }
@@ -125,6 +186,8 @@ export function createReceiverServer({
     allowedHosts.map((h) => String(h).trim().toLowerCase().replace(/^\[|\]$/g, ""))
   );
 
+  // Per-merchant signing secrets (no shared global secret fallback).
+  const merchantSecrets = loadMerchantSecrets(secretsFile);
   const events = [];
 
   const server = http.createServer(async (req, res) => {
@@ -141,6 +204,54 @@ export function createReceiverServer({
       return sendJson(res, 200, { events });
     }
 
+    const regMatch = SECRET_REGISTER_RE.exec(urlPath);
+    if (req.method === "POST" && regMatch) {
+      const providedToken = req.headers["x-receiver-admin-token"];
+      if (!safeTokenEquals(validatedAdminToken, typeof providedToken === "string" ? providedToken.trim() : "")) {
+        return sendJson(res, 401, { code: "UNAUTHORIZED", message: "Invalid or missing receiver admin token" });
+      }
+      const merchantIdRaw = decodeURIComponent(regMatch[1]);
+      if (!UUID_RE.test(merchantIdRaw)) {
+        return sendJson(res, 400, { code: "INVALID_MERCHANT_ID", message: "merchantId must be a valid UUID" });
+      }
+      const merchantId = merchantIdRaw.toLowerCase();
+
+      let rawBody;
+      try {
+        rawBody = await readRawBody(req, MAX_ADMIN_BODY_BYTES);
+      } catch (err) {
+        if (err?.code === "TOO_LARGE") {
+          return sendJson(res, 413, { code: "PAYLOAD_TOO_LARGE", message: "Body exceeds 16 KB" });
+        }
+        return sendJson(res, 400, { code: "READ_ERROR", message: "Could not read body" });
+      }
+
+      let body;
+      try {
+        body = JSON.parse(rawBody.toString("utf8"));
+      } catch {
+        return sendJson(res, 400, { code: "INVALID_JSON", message: "Body must be valid JSON" });
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return sendJson(res, 400, { code: "INVALID_REQUEST", message: "Body must be a JSON object" });
+      }
+      for (const key of Object.keys(body)) {
+        if (key !== "secret") {
+          return sendJson(res, 400, { code: "INVALID_REQUEST", message: "Unknown field in request body" });
+        }
+      }
+      let secret;
+      try {
+        secret = validateSecret(body.secret, "secret");
+      } catch {
+        return sendJson(res, 400, { code: "INVALID_SECRET", message: "secret must be a string of at least 24 bytes" });
+      }
+
+      merchantSecrets.set(merchantId, secret);
+      saveMerchantSecrets(secretsFile, merchantSecrets);
+      return sendJson(res, 200, { ok: true, merchantId });
+    }
+
     if (req.method === "POST" && (urlPath === "/webhooks" || urlPath === "/")) {
       let rawBody;
       try {
@@ -152,8 +263,24 @@ export function createReceiverServer({
         return sendJson(res, 400, { code: "READ_ERROR", message: "Could not read body" });
       }
 
+      let payload;
+      try {
+        payload = JSON.parse(rawBody.toString("utf8"));
+      } catch {
+        return sendJson(res, 400, { code: "INVALID_JSON", message: "Body must be valid JSON" });
+      }
+
+      const merchantIdRaw = payload?.merchantId;
+      if (typeof merchantIdRaw !== "string" || !UUID_RE.test(merchantIdRaw)) {
+        return sendJson(res, 401, { code: "INVALID_SIGNATURE", message: "missing_or_invalid_merchant_id" });
+      }
+      const merchantSecret = merchantSecrets.get(merchantIdRaw.toLowerCase());
+      if (!merchantSecret) {
+        return sendJson(res, 401, { code: "INVALID_SIGNATURE", message: "unknown_merchant_secret" });
+      }
+
       const check = verifyWebhookSignature({
-        secret: signingSecret,
+        secret: merchantSecret,
         timestampHeader: req.headers["x-hookmend-timestamp"],
         eventIdHeader: req.headers["x-hookmend-event-id"],
         signatureHeader: req.headers["x-hookmend-signature"],
@@ -164,13 +291,6 @@ export function createReceiverServer({
 
       if (!check.ok) {
         return sendJson(res, 401, { code: "INVALID_SIGNATURE", message: check.reason });
-      }
-
-      let payload;
-      try {
-        payload = JSON.parse(rawBody.toString("utf8"));
-      } catch {
-        return sendJson(res, 400, { code: "INVALID_JSON", message: "Body must be valid JSON" });
       }
 
       const record = {

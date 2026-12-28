@@ -38,8 +38,42 @@ async function bootstrapDemoMerchant(config) {
   if (epRes.status !== 201) {
     throw new Error(`Failed to register demo webhook endpoint (HTTP ${epRes.status})`);
   }
+  const ep = await epRes.json();
+  let webhookSecret = typeof ep?.outgoingSecret === "string" && ep.outgoingSecret.trim()
+    ? ep.outgoingSecret.trim()
+    : null;
+  if (!webhookSecret && ep?.id) {
+    const rotRes = await fetch(`${config.paymentsBaseUrl}/v1/webhook-endpoints/${ep.id}/rotate-secret`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${merchant.apiKey}` },
+      signal: AbortSignal.timeout(config.upstreamTimeoutMs)
+    });
+    if (rotRes.status !== 200) {
+      throw new Error(`Failed to rotate demo webhook secret (HTTP ${rotRes.status})`);
+    }
+    const rot = await rotRes.json();
+    webhookSecret = typeof rot?.outgoingSecret === "string" && rot.outgoingSecret.trim()
+      ? rot.outgoingSecret.trim()
+      : null;
+  }
+  if (!webhookSecret) {
+    throw new Error("Payments service did not return a per-merchant webhook secret");
+  }
 
-  // API key stays strictly in server memory; never logged or returned to browsers.
+  const recvRes = await fetch(`${config.receiverBaseUrl}/internal/merchants/${merchant.merchantId}/webhook-secret`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Receiver-Admin-Token": config.receiverAdminToken
+    },
+    body: JSON.stringify({ secret: webhookSecret }),
+    signal: AbortSignal.timeout(config.upstreamTimeoutMs)
+  });
+  if (recvRes.status !== 200) {
+    throw new Error(`Failed to register demo webhook secret with receiver (HTTP ${recvRes.status})`);
+  }
+
+  // API key and webhook secret stay strictly server-side; never logged or returned to browsers.
   return { merchantId: merchant.merchantId, apiKey: merchant.apiKey };
 }
 

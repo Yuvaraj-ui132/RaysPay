@@ -2,7 +2,7 @@
 
 Rayspay is a **test-mode-only** payment platform with **fake money**. It combines three separate repositories through Docker Compose, paired with a demo merchant receiver and a live dashboard:
 
-- **[Rays](https://github.com/Yuvaraj-ui132/Rays)** — payments gateway (`rays-payments:v0.3.3`), fake bank simulator (`rays-simulator:v0.3.3`), and hosted checkout (`rays-checkout:v0.3.3`).
+- **[Rays](https://github.com/Yuvaraj-ui132/Rays)** — payments gateway (`rays-payments:v0.4.0`), fake bank simulator (`rays-simulator:v0.4.0`), and hosted checkout (`rays-checkout:v0.4.0`).
 - **[LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard)** — double-entry ledger (`ledgerguard:v1.0.2`).
 - **[hookmend](https://github.com/Yuvaraj-ui132/hookmend)** — webhook delivery gateway (`hookmend:v2.1.2`).
 
@@ -24,9 +24,9 @@ Non-goals
 
 | Part | Repo | Pinned version | Role |
 | --- | --- | --- | --- |
-| Payments gateway | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-payments:v0.3.3` | `/v1` API, API keys, state machine, idempotency, fees, admin/audit APIs, LedgerGuard client, outbox relay (`OUTBOX_RELAY_ENABLED=true`). |
-| Bank simulator | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-simulator:v0.3.3` | Runs test scenarios and sends HMAC-signed authorization callbacks to `payments`. |
-| Hosted checkout | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-checkout:v0.3.3` | Customer-facing sandbox checkout page (`127.0.0.1:3002`), talking to `payments` via `CHECKOUT_INTERNAL_SECRET` HMAC. |
+| Payments gateway | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-payments:v0.4.0` | `/v1` API, API keys, state machine, idempotency, fees, admin/audit APIs, LedgerGuard client, outbox relay (`OUTBOX_RELAY_ENABLED=true`). |
+| Bank simulator | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-simulator:v0.4.0` | Runs test scenarios and sends HMAC-signed authorization callbacks to `payments`. |
+| Hosted checkout | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `rays-checkout:v0.4.0` | Customer-facing sandbox checkout page (`127.0.0.1:3002`), talking to `payments` via `CHECKOUT_INTERNAL_SECRET` HMAC. |
 | Ledger | [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard) | `ledgerguard:v1.0.2` | Balanced double-entry journals, append-only entries, two-step reversals. |
 | Webhook gateway | [hookmend](https://github.com/Yuvaraj-ui132/hookmend) | `hookmend:v2.1.2` | Ingests outbox events, validates per-merchant Draft-07 schemas, deduplicates, signs, and delivers webhooks with retries. |
 | Merchant receiver | This repo | `services/merchant-receiver` | Demo target endpoint that verifies hookmend HMAC signatures and holds recent events in memory. |
@@ -49,7 +49,7 @@ Detailed service contracts live in the upstream repos:
 
 1. In `rays-payments`, every state change commits its `outbox_events` row in the same PostgreSQL transaction.
 2. In this platform stack, `infra/docker-compose.yml` sets `OUTBOX_RELAY_ENABLED=true`. `OutboxRelay` claims `PENDING` rows with `FOR UPDATE SKIP LOCKED` and posts HMAC-signed requests to `hookmend` (`POST /ingest/m-<merchantId>`).
-3. `hookmend` verifies the ingest signature, deduplicates by `eventId`, signs the outgoing payload with `OUTGOING_SIGNING_SECRET`, and delivers to `http://merchant-receiver:4001/webhooks` with retries and backoff.
+3. `hookmend` verifies the ingest signature, deduplicates by `eventId`, signs the outgoing payload with the merchant's AES-256-GCM encrypted outgoing secret (keyed by `OUTGOING_SECRETS_KEY`), and delivers to `http://merchant-receiver:4001/webhooks` with retries and backoff.
 4. `services/merchant-receiver` verifies signatures over raw bytes before parsing and stores recent events in memory.
 5. `services/dashboard` reads payments, ledger balances, and receiver events to update the browser via SSE.
 

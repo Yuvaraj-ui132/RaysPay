@@ -8,6 +8,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json ./
 COPY src ./src
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 
 USER node
 EXPOSE 4001

@@ -1,5 +1,8 @@
+import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createReceiverServer, isAllowedHost, signOutgoing } from "../src/app.js";
 
@@ -44,10 +47,16 @@ function rawRequestWithHost(port, method, reqPath, hostHeader, body, extraHeader
   });
 }
 
-const SECRET = "receiver-test-signing-secret-at-least-24-chars";
+const ADMIN_TOKEN = "receiver-test-admin-token-at-least-24-chars";
+const MERCHANT_A = "11111111-1111-4111-8111-111111111111";
+const MERCHANT_B = "22222222-2222-4222-8222-222222222222";
+const SECRET_A = "merchant-a-outgoing-secret-at-least-24-bytes";
+const SECRET_B = "merchant-b-outgoing-secret-at-least-24-bytes";
+const SECRET_A_ROTATED = "merchant-a-rotated-secret-at-least-24-bytes!!";
+const SHARED_GLOBAL = "shared-global-secret-must-never-be-accepted-here";
 
 async function start(opts = {}) {
-  const ctx = createReceiverServer({ signingSecret: SECRET, ...opts });
+  const ctx = createReceiverServer({ adminToken: ADMIN_TOKEN, ...opts });
   await new Promise((resolve) => ctx.server.listen(0, "127.0.0.1", resolve));
   const addr = ctx.server.address();
   return {
@@ -57,7 +66,21 @@ async function start(opts = {}) {
   };
 }
 
-function makeSignedRequest(payload, { secret = SECRET, ts = String(Date.now()), eventId = "evt-1", eventType = "payment.created", sigOverride } = {}) {
+async function registerSecret(url, merchantId, secret, token = ADMIN_TOKEN) {
+  return fetch(`${url}/internal/merchants/${merchantId}/webhook-secret`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-receiver-admin-token": token
+    },
+    body: JSON.stringify({ secret })
+  });
+}
+
+function makeSignedRequest(
+  payload,
+  { secret, ts = String(Date.now()), eventId = "evt-1", eventType = "payment.created", sigOverride } = {}
+) {
   const raw = Buffer.from(JSON.stringify(payload), "utf8");
   const sig = sigOverride ?? signOutgoing(secret, ts, eventId, raw);
   return {
@@ -76,52 +99,102 @@ function makeSignedRequest(payload, { secret = SECRET, ts = String(Date.now()), 
 
 describe("merchant-receiver", () => {
   let srv;
+  let tmpDir;
 
   afterEach(async () => {
     if (srv) {
       await srv.stop();
       srv = undefined;
     }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = undefined;
+    }
   });
 
-  it("fails closed when signing secret is missing, short, or change-me", () => {
-    expect(() => createReceiverServer({ signingSecret: "" })).toThrow();
-    expect(() => createReceiverServer({ signingSecret: "change-me" })).toThrow();
-    expect(() => createReceiverServer({ signingSecret: "short" })).toThrow();
+  it("fails closed when admin token is missing, short, or change-me", () => {
+    expect(() => createReceiverServer({ adminToken: "" })).toThrow();
+    expect(() => createReceiverServer({ adminToken: "change-me" })).toThrow();
+    expect(() => createReceiverServer({ adminToken: "short" })).toThrow();
   });
 
-  it("accepts valid signed webhooks and exposes them on GET /events", async () => {
+  it("requires auth and valid input on secret registration and never exposes secrets", async () => {
     srv = await start();
-    expect((await fetch(`${srv.url}/health`)).status).toBe(200);
+    expect((await registerSecret(srv.url, MERCHANT_A, SECRET_A, "")).status).toBe(401);
+    expect((await registerSecret(srv.url, MERCHANT_A, SECRET_A, "wrong-admin-token-at-least-24-chars")).status).toBe(401);
+    expect((await registerSecret(srv.url, "not-a-uuid", SECRET_A)).status).toBe(400);
+    expect((await registerSecret(srv.url, MERCHANT_A, "short")).status).toBe(400);
 
-    const req = makeSignedRequest({ event: "payment.created", paymentId: "p-1" });
-    const res = await fetch(`${srv.url}/webhooks`, req);
-    expect(res.status).toBe(200);
+    const okRes = await registerSecret(srv.url, MERCHANT_A, SECRET_A);
+    expect(okRes.status).toBe(200);
+    const okText = await okRes.text();
+    expect(okText).not.toContain(SECRET_A);
+    expect(okText).not.toContain(ADMIN_TOKEN);
 
-    const list = await (await fetch(`${srv.url}/events`)).json();
-    expect(list.events).toHaveLength(1);
-    expect(list.events[0].eventId).toBe("evt-1");
-    expect(list.events[0].eventType).toBe("payment.created");
-    expect(list.events[0].signatureVerified).toBe(true);
+    expect((await fetch(`${srv.url}/internal/merchants/${MERCHANT_A}/webhook-secret`)).status).toBe(404);
   });
 
-  it("rejects missing, bad, wrong-secret, and stale signatures with 401", async () => {
+  it("isolates secrets per merchant with no shared secret fallback", async () => {
     srv = await start();
-    const payload = { event: "payment.captured", paymentId: "p-2" };
+    expect((await registerSecret(srv.url, MERCHANT_A, SECRET_A)).status).toBe(200);
+    expect((await registerSecret(srv.url, MERCHANT_B, SECRET_B)).status).toBe(200);
 
-    expect((await fetch(`${srv.url}/webhooks`, { method: "POST", body: JSON.stringify(payload) })).status).toBe(401);
-    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payload, { sigOverride: `sha256=${"ab".repeat(32)}` }))).status).toBe(401);
-    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payload, { secret: "wrong-secret-at-least-24-characters-long" }))).status).toBe(401);
-    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payload, { ts: String(Date.now() - 600_000) }))).status).toBe(401);
-    expect(srv.events).toHaveLength(0);
+    const payloadA = { event: "payment.created", paymentId: "p-a", merchantId: MERCHANT_A };
+    const payloadB = { event: "payment.created", paymentId: "p-b", merchantId: MERCHANT_B };
+    const payloadUnknown = { event: "payment.created", paymentId: "p-u", merchantId: "33333333-3333-4333-8333-333333333333" };
+
+    // Valid per-merchant signatures succeed
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadA, { secret: SECRET_A, eventId: "evt-a" }))).status).toBe(200);
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadB, { secret: SECRET_B, eventId: "evt-b" }))).status).toBe(200);
+
+    // Merchant A's secret cannot sign for Merchant B
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadB, { secret: SECRET_A, eventId: "evt-cross" }))).status).toBe(401);
+    // Shared/global secret is never accepted
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadA, { secret: SHARED_GLOBAL, eventId: "evt-global" }))).status).toBe(401);
+    // Unknown or missing merchantId is rejected
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadUnknown, { secret: SECRET_A, eventId: "evt-u" }))).status).toBe(401);
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest({ event: "payment.created" }, { secret: SECRET_A, eventId: "evt-nom" }))).status).toBe(401);
+    // Missing, bad format, and stale timestamps rejected
+    expect((await fetch(`${srv.url}/webhooks`, { method: "POST", body: JSON.stringify(payloadA) })).status).toBe(401);
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadA, { sigOverride: `sha256=${"ab".repeat(32)}` }))).status).toBe(401);
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadA, { secret: SECRET_A, ts: String(Date.now() - 600_000) }))).status).toBe(401);
+
+    const listText = await (await fetch(`${srv.url}/events`)).text();
+    expect(listText).not.toContain(SECRET_A);
+    expect(listText).not.toContain(SECRET_B);
+    const list = JSON.parse(listText);
+    expect(list.events.map((e) => e.eventId)).toEqual(["evt-a", "evt-b"]);
+  });
+
+  it("supports rotation and persists secrets across restarts", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rayspay-recv-"));
+    const secretsFile = path.join(tmpDir, "merchant-secrets.json");
+
+    srv = await start({ secretsFile });
+    expect((await registerSecret(srv.url, MERCHANT_A, SECRET_A)).status).toBe(200);
+    // Rotate secret -> old rejected, new accepted
+    expect((await registerSecret(srv.url, MERCHANT_A, SECRET_A_ROTATED)).status).toBe(200);
+
+    const payloadA = { event: "payment.captured", paymentId: "p-rot", merchantId: MERCHANT_A };
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadA, { secret: SECRET_A, eventId: "evt-old" }))).status).toBe(401);
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadA, { secret: SECRET_A_ROTATED, eventId: "evt-new" }))).status).toBe(200);
+
+    // Simulate restart with the same secretsFile
+    await srv.stop();
+    srv = await start({ secretsFile });
+
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadA, { secret: SECRET_A, eventId: "evt-old-2" }))).status).toBe(401);
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payloadA, { secret: SECRET_A_ROTATED, eventId: "evt-after-restart" }))).status).toBe(200);
+    expect(srv.events.map((e) => e.eventId)).toEqual(["evt-after-restart"]);
   });
 
   it("enforces bounded FIFO event storage", async () => {
     srv = await start({ maxEvents: 3 });
+    expect((await registerSecret(srv.url, MERCHANT_A, SECRET_A)).status).toBe(200);
     for (let i = 1; i <= 5; i++) {
       const res = await fetch(
         `${srv.url}/webhooks`,
-        makeSignedRequest({ event: "payment.created", seq: i }, { eventId: `evt-${i}` })
+        makeSignedRequest({ event: "payment.created", merchantId: MERCHANT_A, seq: i }, { secret: SECRET_A, eventId: `evt-${i}` })
       );
       expect(res.status).toBe(200);
     }
@@ -141,6 +214,7 @@ describe("merchant-receiver", () => {
     expect(isAllowedHost("")).toBe(false);
 
     srv = await start();
+    expect((await registerSecret(srv.url, MERCHANT_A, SECRET_A)).status).toBe(200);
     const port = Number(new URL(srv.url).port);
 
     for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, "merchant-receiver:4001"]) {
@@ -150,7 +224,7 @@ describe("merchant-receiver", () => {
       expect(ev.status).toBe(200);
     }
 
-    const signed = makeSignedRequest({ event: "payment.created", paymentId: "p-9" });
+    const signed = makeSignedRequest({ event: "payment.created", paymentId: "p-9", merchantId: MERCHANT_A }, { secret: SECRET_A });
     const badWebhook = await rawRequestWithHost(port, "POST", "/webhooks", "evil.example", signed.body, signed.headers);
     expect(badWebhook.status).toBe(403);
     expect(badWebhook.body).toContain("INVALID_HOST");

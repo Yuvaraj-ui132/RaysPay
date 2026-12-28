@@ -34,6 +34,8 @@ const PAYMENTS_URL = `http://127.0.0.1:${env.PAYMENTS_PORT || 8080}`;
 const LEDGER_URL = `http://127.0.0.1:${env.LEDGER_PORT || 8081}`;
 const RECEIVER_URL = `http://127.0.0.1:${env.MERCHANT_RECEIVER_PORT || 4001}`;
 const ADMIN_TOKEN = env.PAYMENTS_ADMIN_TOKEN;
+const RECEIVER_ADMIN_TOKEN = env.RECEIVER_ADMIN_TOKEN;
+const OUTGOING_SIGNING_SECRET = env.OUTGOING_SIGNING_SECRET;
 const LEDGER_JWT_SECRET = env.JWT_SECRET;
 const LEDGER_JWT_ISSUER = env.LEDGERGUARD_SECURITY_JWT_ISSUER || "ledgerguard";
 const DB_USER = env.PAYMENTS_DB_USER;
@@ -219,7 +221,28 @@ function readRandomPicksInSimulator(seed, ids) {
   return JSON.parse(out);
 }
 
+async function registerReceiverSecret(merchantId, secret) {
+  const res = await httpJson(`${RECEIVER_URL}/internal/merchants/${merchantId}/webhook-secret`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Receiver-Admin-Token": RECEIVER_ADMIN_TOKEN
+    },
+    body: JSON.stringify({ secret })
+  });
+  assert.equal(res.status, 200, `register receiver secret expected 200 got ${res.status}`);
+}
+
+function signWebhookForTest(secret, tsMs, eventId, rawBody) {
+  const hex = createHmac("sha256", secret)
+    .update(`${tsMs}.${eventId}.`, "utf8")
+    .update(rawBody)
+    .digest("hex");
+  return `sha256=${hex}`;
+}
+
 async function main() {
+  assert.ok(RECEIVER_ADMIN_TOKEN, "RECEIVER_ADMIN_TOKEN must be set in .env");
   const { merchantId, apiKey } = await createMerchant();
 
   // Register merchant-receiver webhook endpoint for webhook delivery checks
@@ -234,7 +257,54 @@ async function main() {
   });
   assert.equal(epRes.status, 201, `register webhook endpoint expected 201 got ${epRes.status}`);
   assert.equal(epRes.json.hookmendSlug, `m-${merchantId}`);
-  console.log("PASS: registered webhook endpoint via hookmend");
+  assert.equal(typeof epRes.json.outgoingSecret, "string", "expected one-time outgoingSecret on registration");
+  const merchantASecret = epRes.json.outgoingSecret;
+  await registerReceiverSecret(merchantId, merchantASecret);
+
+  // Verify per-merchant secret isolation and no fallback to shared secret
+  const merchantB = await createMerchant();
+  const epBRes = await httpJson(`${PAYMENTS_URL}/v1/webhook-endpoints`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${merchantB.apiKey}`,
+      "Idempotency-Key": `e2e-wh-b-${randomUUID()}`
+    },
+    body: JSON.stringify({ url: "http://merchant-receiver:4001/webhooks" })
+  });
+  assert.equal(epBRes.status, 201, `merchant B webhook endpoint expected 201 got ${epBRes.status}`);
+  assert.equal(typeof epBRes.json.outgoingSecret, "string");
+  await registerReceiverSecret(merchantB.merchantId, epBRes.json.outgoingSecret);
+
+  const forgedPayload = JSON.stringify({ event: "payment.created", paymentId: randomUUID(), merchantId: merchantB.merchantId });
+  const forgedTs = String(Date.now());
+  const forgedEvId = randomUUID();
+  const crossRes = await httpJson(`${RECEIVER_URL}/webhooks`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-hookmend-timestamp": forgedTs,
+      "x-hookmend-event-id": forgedEvId,
+      "x-hookmend-event-type": "payment.created",
+      "x-hookmend-signature": signWebhookForTest(merchantASecret, forgedTs, forgedEvId, forgedPayload)
+    },
+    body: forgedPayload
+  });
+  assert.equal(crossRes.status, 401, `merchant A secret must not verify for merchant B, got ${crossRes.status}`);
+
+  const sharedRes = await httpJson(`${RECEIVER_URL}/webhooks`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-hookmend-timestamp": forgedTs,
+      "x-hookmend-event-id": randomUUID(),
+      "x-hookmend-event-type": "payment.created",
+      "x-hookmend-signature": signWebhookForTest(OUTGOING_SIGNING_SECRET, forgedTs, forgedEvId, forgedPayload)
+    },
+    body: forgedPayload
+  });
+  assert.equal(sharedRes.status, 401, `shared OUTGOING_SIGNING_SECRET must not verify, got ${sharedRes.status}`);
+  console.log("PASS: registered per-merchant webhook secrets; cross-merchant and shared-secret forgery rejected");
 
   // 1. success -> authorized -> capture -> check 3 balances -> refund -> check 0/0/0
   const clearingBefore = (await findLedgerAccountByCode("RAYSPAY-CLEARING")).balancePaise;
@@ -395,6 +465,7 @@ async function main() {
   console.log("PASS: receiver downtime retried by hookmend and delivered after recovery");
 
   // 10. hookmend down -> outbox keeps row PENDING -> delivers once hookmend returns
+  //     (also verifies Hookmend restart preserves encrypted per-merchant secret delivery)
   execFileSync("docker", [...composeBaseArgs(), "stop", "hookmend"], {
     stdio: "inherit"
   });
@@ -414,6 +485,46 @@ async function main() {
   );
   assert.equal(publishedStatus, "PUBLISHED", `expected outbox PUBLISHED after hookmend recovery, got ${publishedStatus}`);
   console.log("PASS: hookmend downtime held outbox PENDING and delivered after recovery");
+
+  // 10b. Rotate secret + restart merchant-receiver -> old secret rejected, new deliveries still verify
+  const rotRes = await httpJson(`${PAYMENTS_URL}/v1/webhook-endpoints/${epRes.json.id}/rotate-secret`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}` }
+  });
+  assert.equal(rotRes.status, 200, `rotate-secret expected 200 got ${rotRes.status}`);
+  const rotatedSecret = rotRes.json.outgoingSecret;
+  assert.equal(typeof rotatedSecret, "string");
+  assert.notEqual(rotatedSecret, merchantASecret, "rotated secret must differ");
+  await registerReceiverSecret(merchantId, rotatedSecret);
+
+  execFileSync("docker", [...composeBaseArgs(), "restart", "merchant-receiver"], {
+    stdio: "inherit"
+  });
+  await new Promise((r) => setTimeout(r, 2_000));
+
+  const oldSigPayload = JSON.stringify({ event: "payment.created", paymentId: randomUUID(), merchantId });
+  const oldSigTs = String(Date.now());
+  const oldSigEvId = randomUUID();
+  const oldRejected = await httpJson(`${RECEIVER_URL}/webhooks`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-hookmend-timestamp": oldSigTs,
+      "x-hookmend-event-id": oldSigEvId,
+      "x-hookmend-event-type": "payment.created",
+      "x-hookmend-signature": signWebhookForTest(merchantASecret, oldSigTs, oldSigEvId, oldSigPayload)
+    },
+    body: oldSigPayload
+  });
+  assert.equal(oldRejected.status, 401, `old rotated secret must be rejected after restart, got ${oldRejected.status}`);
+
+  const pAfterRotate = await createPayment(apiKey, 1_500);
+  const rotatedEvents = await waitForReceiverEvents(pAfterRotate, ["payment.created"], 30_000);
+  assert.ok(rotatedEvents.every((e) => e.signatureVerified === true));
+  const receiverDump = JSON.stringify((await httpJson(`${RECEIVER_URL}/events`)).json);
+  assert.equal(receiverDump.includes(merchantASecret), false, "GET /events must not leak old secret");
+  assert.equal(receiverDump.includes(rotatedSecret), false, "GET /events must not leak rotated secret");
+  console.log("PASS: secret rotation + receiver restart verified; old secret rejected, GET /events clean");
 
   // 11. Dashboard health + live SSE payment_status event after POST /api/payments
   const DASHBOARD_URL = `http://127.0.0.1:${env.DASHBOARD_PORT || 3001}`;

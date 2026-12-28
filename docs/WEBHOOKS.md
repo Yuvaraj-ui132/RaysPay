@@ -1,6 +1,6 @@
 # Merchant Webhooks (`hookmend v2.1.2`)
 
-> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.3.3` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
+> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.4.0` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
 
 See [docs/WEBHOOKS.md in Rays](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/WEBHOOKS.md) for the gateway-side webhook contract as well.
 
@@ -17,7 +17,8 @@ curl -sS -X POST http://127.0.0.1:8080/v1/webhook-endpoints \
 ```
 
 - **URL rules:** `https://` only unless `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` (local demo stack only), no embedded credentials, no `#fragment`, max `2048` characters, and checked by `RealCardDataGuard`.
-- **Backing source:** `rays-payments` creates or updates a `hookmend` source with slug `m-<merchantId>` (`38` chars, fitting hookmend's 41-char limit), adapter `generic-hmac`, and shared env var name `RAYSPAY_INGEST_SECRET`. It also provisions Draft-07 JSON Schemas on hookmend via `POST /api/schemas` (`409 SCHEMA_EXISTS` treated as success) and records `schema_status` / `schema_last_error`.
+- **Backing source & per-merchant secret:** `rays-payments` creates or updates a `hookmend` source with slug `m-<merchantId>` (`38` chars, fitting hookmend's 41-char limit), adapter `generic-hmac`, shared ingest env var name `RAYSPAY_INGEST_SECRET`, and `generateOutgoingSecret: true` (requires `OUTGOING_SECRETS_KEY` on `hookmend`, 32 bytes base64). The generated `outgoingSecret` is returned **once** on `201` creation, never stored in Rays' DB or idempotency replay, and rotated via `POST /v1/webhook-endpoints/{id}/rotate-secret`. It also provisions Draft-07 JSON Schemas on hookmend via `POST /api/schemas` (`409 SCHEMA_EXISTS` treated as success) and records `schema_status` / `schema_last_error`.
+- **Demo receiver (`services/merchant-receiver`):** keeps one secret per `merchantId` (persisted on the `rayspay_receiver_data` volume), registered via authenticated internal `POST /internal/merchants/{merchantId}/webhook-secret` (`X-Receiver-Admin-Token`), verifies each webhook strictly with that merchant's secret (no fallback to `OUTGOING_SIGNING_SECRET`), and never exposes secrets through `GET` endpoints or the browser.
 - **Manage:** `GET /v1/webhook-endpoints` lists caller endpoints; `DELETE /v1/webhook-endpoints/{id}` soft-deactivates the endpoint and its hookmend source.
 
 ## 2. Event Types & Example Payloads
@@ -58,7 +59,7 @@ Hookmend sends a `POST` with:
 - `x-hookmend-attempt`: 1-based attempt number
 - `x-hookmend-timestamp`: Unix epoch **milliseconds** (`Date.now()`)
 - `x-hookmend-signature`: `sha256=<64-char-lowercase-hex>` computed as:
-  `HMAC-SHA256(OUTGOING_SIGNING_SECRET, "${timestamp}.${eventId}.${rawBody}")`
+  `HMAC-SHA256(<per-merchant-outgoing-secret>, "${timestamp}.${eventId}.${rawBody}")`
 
 Reject timestamps older or newer than `5 minutes` (`300000 ms`) and compare digests in constant time over the **exact raw body bytes**.
 
@@ -113,6 +114,6 @@ boolean verify(String secret, String tsMs, String eventId, byte[] rawBody, Strin
 ## 5. Sandbox Limits (v1)
 
 > **WARNING — LOCAL DEMO ONLY.**
-> - **One shared outgoing signing secret in Rays:** `hookmend v2.1.2` supports optional per-source outgoing secrets (`OUTGOING_SECRETS_KEY`), but `rays-payments:v0.3.3` (`HookmendClient.upsertMerchantSource`) does not send `generateOutgoingSecret` yet, so merchants created by Rays still share the global `OUTGOING_SIGNING_SECRET`.
+> - **Per-merchant outgoing signing secrets (required):** `rays-payments:v0.4.0` requests `generateOutgoingSecret: true` on every new Hookmend source. Hookmend encrypts each secret with AES-256-GCM using `OUTGOING_SECRETS_KEY` (32 bytes, base64). **Losing or changing `OUTGOING_SECRETS_KEY` breaks decryption of secrets already stored in MongoDB** and requires clearing the Hookmend MongoDB volume (`down -v`) or re-encrypting offline. `services/merchant-receiver` verifies only each merchant's registered secret with no fallback to `OUTGOING_SIGNING_SECRET`.
 > - **One shared ingest secret env var:** All merchant sources created by Rays share `RAYSPAY_INGEST_SECRET`.
 > - **`ALLOW_PRIVATE_DOWNSTREAM=true` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true`** are enabled **only** in the local Docker Compose demo stack so hookmend can deliver to `http://merchant-receiver:4001`. **Never enable either setting on a public deployment.**

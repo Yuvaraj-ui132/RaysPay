@@ -40,9 +40,46 @@ $checkoutInternalSecret = New-RandomHex 32
 while ($checkoutInternalSecret -eq $jwtSecret -or $checkoutInternalSecret -eq $auditSecret -or $checkoutInternalSecret -eq $paymentsProcessorSecret -or $checkoutInternalSecret -eq $simulatorSharedSecret) {
     $checkoutInternalSecret = New-RandomHex 32
 }
+function New-RandomBase64([int]$ByteCount) {
+    $bytes = New-Object byte[] $ByteCount
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($bytes)
+    } finally {
+        $rng.Dispose()
+    }
+    return [System.Convert]::ToBase64String($bytes)
+}
+
+function Test-ValidBase64Bytes([string]$Value, [int]$ExpectedLength) {
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
+    try {
+        return ([System.Convert]::FromBase64String($Value.Trim())).Length -eq $ExpectedLength
+    } catch {
+        return $false
+    }
+}
+
+$preservedOutgoingSecretsKey = $false
+$outgoingSecretsKey = $null
+if (Test-Path $EnvFile) {
+    $matchLine = Get-Content $EnvFile | Where-Object { $_ -match '^OUTGOING_SECRETS_KEY=' } | Select-Object -First 1
+    if ($matchLine) {
+        $candidate = ($matchLine -split '=', 2)[1].Trim()
+        if (Test-ValidBase64Bytes $candidate 32) {
+            $outgoingSecretsKey = $candidate
+            $preservedOutgoingSecretsKey = $true
+        }
+    }
+}
+if (-not $outgoingSecretsKey) {
+    $outgoingSecretsKey = New-RandomBase64 32
+}
+
 $hookmendAdminToken = New-RandomHex 32
 $outgoingSigningSecret = New-RandomHex 32
 $rayspayIngestSecret = New-RandomHex 32
+$receiverAdminToken = New-RandomHex 32
 
 $content = @"
 RAYSPAY_MODE=test
@@ -79,7 +116,11 @@ CHECKOUT_INTERNAL_SECRET=$checkoutInternalSecret
 
 HOOKMEND_ADMIN_TOKEN=$hookmendAdminToken
 OUTGOING_SIGNING_SECRET=$outgoingSigningSecret
+# Required by Hookmend to encrypt per-merchant outgoing signing secrets (AES-256-GCM).
+# Losing or changing this key breaks decryption of secrets already stored in MongoDB.
+OUTGOING_SECRETS_KEY=$outgoingSecretsKey
 RAYSPAY_INGEST_SECRET=$rayspayIngestSecret
+RECEIVER_ADMIN_TOKEN=$receiverAdminToken
 MERCHANT_RECEIVER_PORT=4001
 "@
 
@@ -88,3 +129,8 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($EnvFile, ($content -replace "`r`n", "`n"), $utf8NoBom)
 
 Write-Host "Generated $EnvFile with fresh random development secrets."
+if ($preservedOutgoingSecretsKey) {
+    Write-Host "Preserved existing OUTGOING_SECRETS_KEY from $EnvFile (required for existing Hookmend MongoDB volumes)."
+} else {
+    Write-Host "WARNING: Generated a new OUTGOING_SECRETS_KEY. If you have an existing Hookmend MongoDB volume with stored outgoing secrets, run 'docker compose --env-file .env -f infra/docker-compose.yml down -v' first."
+}
