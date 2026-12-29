@@ -1,6 +1,6 @@
 # Merchant Webhooks (`hookmend v2.1.2`)
 
-> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.4.0` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
+> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.5.0` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
 
 See [docs/WEBHOOKS.md in Rays](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/WEBHOOKS.md) for the gateway-side webhook contract as well.
 
@@ -108,12 +108,12 @@ boolean verify(String secret, String tsMs, String eventId, byte[] rawBody, Strin
 
 ## 4. Retries, Dead-Letter & Ordering
 
-- **Payments outbox relay → hookmend:** Claims `PENDING` rows with `FOR UPDATE SKIP LOCKED`, signs with `x-gateway-timestamp` (**milliseconds**), `x-gateway-delivery-id` (the outbox row UUID, no dots), and `x-gateway-signature`. Retries network errors, `429`, and `5xx` with exponential backoff + jitter up to `OUTBOX_RELAY_MAX_ATTEMPTS` (`10`) before `DEAD_LETTER`. Non-retryable `4xx` moves to `DEAD_LETTER` immediately. Hookmend's `200 { ok: true, deduplicated: true }` counts as `PUBLISHED`. Merchants without an active endpoint have rows marked `PUBLISHED` with `last_error = "no_endpoint"`.
+- **Payments outbox relay → hookmend:** Claims `PENDING` rows with a lease (`FOR UPDATE SKIP LOCKED`, `locked_by` / `locked_until`), sends outside any DB transaction, signs with `x-gateway-timestamp` (**milliseconds**), `x-gateway-delivery-id` (the outbox row UUID, no dots), and `x-gateway-signature`, and records results conditionally (`WHERE locked_by = ?`). Retries network errors, `429`, and `5xx` with exponential backoff + jitter up to `OUTBOX_RELAY_MAX_ATTEMPTS` (`10`) before `DEAD_LETTER`. Non-retryable `4xx` moves to `DEAD_LETTER` immediately. Hookmend's `200 { ok: true, deduplicated: true }` counts as `PUBLISHED`. Merchants without an active endpoint have rows marked `PUBLISHED` with `last_error = "no_endpoint"`.
 - **Hookmend → merchant:** Retries `5xx`, `408`, `429`, and network errors up to `PROCESS_EVENT_ATTEMPTS` (`5`) with exponential backoff (`1 s` base, `30 s` max). `3xx` redirects, SSRF blocks, and other `4xx` move straight to `dead` (replayable via `POST /api/events/:id/requeue` on hookmend).
 
 ## 5. Sandbox Limits (v1)
 
 > **WARNING — LOCAL DEMO ONLY.**
-> - **Per-merchant outgoing signing secrets (required):** `rays-payments:v0.4.0` requests `generateOutgoingSecret: true` on every new Hookmend source. Hookmend encrypts each secret with AES-256-GCM using `OUTGOING_SECRETS_KEY` (32 bytes, base64). **Losing or changing `OUTGOING_SECRETS_KEY` breaks decryption of secrets already stored in MongoDB** and requires clearing the Hookmend MongoDB volume (`down -v`) or re-encrypting offline. `services/merchant-receiver` verifies only each merchant's registered secret with no fallback to `OUTGOING_SIGNING_SECRET`.
+> - **Per-merchant outgoing signing secrets (required):** `rays-payments:v0.5.0` requests `generateOutgoingSecret: true` on every new Hookmend source. Hookmend encrypts each secret with AES-256-GCM using `OUTGOING_SECRETS_KEY` (32 bytes, base64). **Losing or changing `OUTGOING_SECRETS_KEY` breaks decryption of secrets already stored in MongoDB** and requires clearing the Hookmend MongoDB volume (`down -v`) or re-encrypting offline. `services/merchant-receiver` verifies only each merchant's registered secret with no fallback to `OUTGOING_SIGNING_SECRET`.
 > - **One shared ingest secret env var:** All merchant sources created by Rays share `RAYSPAY_INGEST_SECRET`.
 > - **`ALLOW_PRIVATE_DOWNSTREAM=true` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true`** are enabled **only** in the local Docker Compose demo stack so hookmend can deliver to `http://merchant-receiver:4001`. **Never enable either setting on a public deployment.**
