@@ -10,9 +10,9 @@ Rayspay consumes the gateway, bank simulator, ledger, and webhook gateway as pin
 
 | Component | Source repo | Running image / path | Stack | Responsibility |
 | --- | --- | --- | --- | --- |
-| **Payments Gateway** | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `ghcr.io/yuvaraj-ui132/rays-payments:v0.6.1` | Java 21, Spring Boot, PostgreSQL | Public `/v1` API, API keys, payment state machine, idempotency, fees, admin/audit APIs, LedgerGuard client, and lease-based outbox relay & `ledger_ops`. |
-| **Payment Simulator** | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `ghcr.io/yuvaraj-ui132/rays-simulator:v0.6.1` | Node 24, Express 5 | Synthetic bank authorization callbacks with configurable scenarios and delays. |
-| **Hosted Checkout** | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `ghcr.io/yuvaraj-ui132/rays-checkout:v0.6.1` | Node 24, Express 5, React 18, Vite | Customer-facing checkout UI (`127.0.0.1:3002`) calling `/internal/checkout/*` on `payments` with `CHECKOUT_INTERNAL_SECRET` HMAC. |
+| **Payments Gateway** | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `ghcr.io/yuvaraj-ui132/rays-payments:v0.6.2` | Java 21, Spring Boot, PostgreSQL | Public `/v1` API, API keys, payment state machine, idempotency, fees, admin/audit APIs, LedgerGuard client, and lease-based outbox relay & `ledger_ops`. |
+| **Payment Simulator** | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `ghcr.io/yuvaraj-ui132/rays-simulator:v0.6.2` | Node 24, Express 5 | Synthetic bank authorization callbacks with configurable scenarios and delays. |
+| **Hosted Checkout** | [Rays](https://github.com/Yuvaraj-ui132/Rays) | `ghcr.io/yuvaraj-ui132/rays-checkout:v0.6.2` | Node 24, Express 5, React 18, Vite | Customer-facing checkout UI (`127.0.0.1:3002`) calling `/internal/checkout/*` on `payments` with `CHECKOUT_INTERNAL_SECRET` HMAC. |
 | **Ledger Service** | [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard) | `ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.2` | Java 21, Spring Boot, PostgreSQL | Double-entry accounting, accounts, balanced journals, and two-step reversals. |
 | **Webhook Gateway** | [hookmend](https://github.com/Yuvaraj-ui132/hookmend) | `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` | Node 24, Express 5, MongoDB 7 (`rs0`), Redis 7 | Receives outbox events, validates schemas, signs webhooks, deduplicates deliveries, and retries merchants. |
 | **Merchant Receiver** | This repo (`Rayspay`) | `services/merchant-receiver` | Node 20 (`node:http`) | Demo merchant endpoint that verifies `hookmend` HMAC signatures and keeps recent events in memory. |
@@ -27,7 +27,7 @@ flowchart LR
     Receiver["merchant-receiver"]
   end
 
-  subgraph Rays["Rays (v0.6.1 images)"]
+  subgraph Rays["Rays (v0.6.2 images)"]
     Payments["rays-payments"]
     Simulator["rays-simulator"]
     Checkout["rays-checkout (127.0.0.1:3002)"]

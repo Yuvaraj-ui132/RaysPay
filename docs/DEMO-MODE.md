@@ -48,6 +48,8 @@ When a session expires (or the visitor clicks **End session**):
 3. The merchant is disabled via `POST /v1/admin/merchants/:id/disable`.
 4. The per-merchant secret is removed from `merchant-receiver` via `DELETE /internal/merchants/:id/webhook-secret`.
 
+With **Rays `v0.6.2`+**, disabling a demo merchant also blocks viewing and paying any unpaid open hosted checkout link (`404 NOT_FOUND`); already-submitted / already-authorized auto-capture payments continue to settle via `ledger_ops`.
+
 On dashboard restart with `DEMO_MODE=true`, startup disables any active merchants whose name starts with `Rayspay Demo Session ` and removes their receiver secrets. (Their old API keys are not stored, so leftover webhook endpoints cannot be deleted on restart without an admin webhook-delete endpoint in `Rays`.)
 
 > **Ledger entries are permanent.** `LedgerGuard` is an immutable double-entry ledger — disabling a demo merchant does **not** delete its historical journal entries.
