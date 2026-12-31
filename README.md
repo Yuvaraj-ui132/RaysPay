@@ -38,6 +38,12 @@
 
 > **TEST MODE ONLY — FAKE MONEY.** Never enter real card numbers or bank details. Rayspay is a learning and portfolio project, not a licensed payment service.
 
+<div align="center">
+  <img src="docs/img/demo.gif" width="900" alt="Rayspay end-to-end demo (test mode, pretend money): Try demo, successful payment, capture, verified webhooks, refund, hosted checkout, and failed payment">
+  <br>
+  <sub>End-to-end sandbox walkthrough (<strong>test mode — pretend money only</strong>): Try demo &rarr; payment &rarr; capture &amp; verified webhooks &rarr; refund &rarr; hosted checkout &rarr; failed payment.</sub>
+</div>
+
 <!-- TABLE OF CONTENTS -->
 <details>
   <summary>Table of Contents</summary>
