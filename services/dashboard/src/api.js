@@ -8,9 +8,30 @@ async function requestJson(url, options = {}) {
     json = null;
   }
   if (!res.ok) {
-    throw new Error(json?.message || "Something went wrong. Please try again.");
+    const err = new Error(json?.message || "Something went wrong. Please try again.");
+    err.status = res.status;
+    err.code = json?.code ?? null;
+    throw err;
   }
   return json;
+}
+
+export function getDemoSession() {
+  return requestJson("/api/demo/session");
+}
+
+export function startDemoSession() {
+  return requestJson("/api/demo/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({})
+  });
+}
+
+export function endDemoSession() {
+  return requestJson("/api/demo/end", {
+    method: "POST"
+  });
 }
 
 export function createPayment(amountRupees, scenario) {
@@ -18,6 +39,14 @@ export function createPayment(amountRupees, scenario) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ amountRupees, scenario })
+  });
+}
+
+export function createCheckoutSession(amountRupees, feePayer = "merchant") {
+  return requestJson("/api/checkout/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ amountRupees, feePayer })
   });
 }
 

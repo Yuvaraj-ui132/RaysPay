@@ -252,4 +252,38 @@ describe("App component", () => {
     });
     expect(screen.queryByText("Balance unavailable")).toBeNull();
   });
+
+  it("renders Try demo landing page with pretend-money warning when demo meta tag is set", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (url === "/api/demo/session") {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            demoMode: true,
+            active: false,
+            limits: { sessionTtlMinutes: 30, maxPayments: 20, maxAmountRupees: 1000 }
+          })
+        };
+      }
+      return { ok: false, status: 404, text: async () => "{}" };
+    }));
+
+    const meta = document.createElement("meta");
+    meta.setAttribute("name", "rayspay-demo-mode");
+    meta.setAttribute("content", "true");
+    document.head.appendChild(meta);
+
+    try {
+      const { container } = render(<App />);
+      expect(screen.getByRole("button", { name: "Try demo" })).toBeTruthy();
+      expect(screen.getAllByText(/Pretend money only/i).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText(/Never enter real card numbers/i)).toBeTruthy();
+      expect(screen.getByText(/Ledger entries are permanent/i)).toBeTruthy();
+      expect(MockEventSource.instances).toHaveLength(0);
+      expect(container.querySelectorAll("[style]").length).toBe(0);
+    } finally {
+      meta.remove();
+    }
+  });
 });
