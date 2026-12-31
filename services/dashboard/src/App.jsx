@@ -1,8 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { capturePayment, createPayment, refundPayment } from "./api.js";
+import {
+  capturePayment,
+  createCheckoutSession,
+  createPayment,
+  endDemoSession,
+  getDemoSession,
+  refundPayment,
+  startDemoSession
+} from "./api.js";
 import logoDark from "./assets/rayspay-logo-dark.png";
 import logoLight from "./assets/rayspay-logo-light.png";
 import AnimatedNumber from "./components/AnimatedNumber.jsx";
+import CheckoutModal from "./components/CheckoutModal.jsx";
+import DemoLanding from "./components/DemoLanding.jsx";
 import {
   IconCheck,
   IconCopy,
@@ -222,11 +232,38 @@ const NAV_ITEMS = [
   { id: "ledger", label: "Ledger", icon: IconLedger }
 ];
 
+function readDemoModeFromMeta() {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  const meta = document.querySelector('meta[name="rayspay-demo-mode"]');
+  return meta?.getAttribute("content") === "true";
+}
+
+function formatCountdown(msRemaining) {
+  const totalSec = Math.max(0, Math.floor(msRemaining / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 export default function App() {
+  const isDemoMode = useMemo(() => readDemoModeFromMeta(), []);
   const [theme, setTheme] = useState(readInitialTheme);
+  const [demoSession, setDemoSession] = useState(null);
+  const [demoLimits, setDemoLimits] = useState({
+    sessionTtlMinutes: 30,
+    maxPayments: 20,
+    maxAmountRupees: 1000
+  });
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoError, setDemoError] = useState("");
+  const [demoNotice, setDemoNotice] = useState("");
+  const [demoNow, setDemoNow] = useState(() => Date.now());
   const [activeView, setActiveView] = useState("overview");
   const [statusFilter, setStatusFilter] = useState("all");
   const [modalOpen, setModalOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [selectedPaymentId, setSelectedPaymentId] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
@@ -247,6 +284,23 @@ export default function App() {
   const initialWebhookHydratedRef = useRef(false);
   const prevStatusesRef = useRef(new Map());
 
+  const resetVisitorData = () => {
+    setPayments([]);
+    setWebhooks([]);
+    setBalances({ merchantPaise: null, currency: "INR", asOf: null, unavailable: false, loaded: false });
+    setScenariosById(new Map());
+    setPulsingIds(new Set());
+    setToasts([]);
+    setSelectedPaymentId(null);
+    setModalOpen(false);
+    setCheckoutOpen(false);
+    setErrorMessage("");
+    setHasLoaded(false);
+    setConnectionState("reconnecting");
+    initialWebhookHydratedRef.current = false;
+    prevStatusesRef.current = new Map();
+  };
+
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     try {
@@ -257,6 +311,51 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    if (!isDemoMode) return undefined;
+    let cancelled = false;
+    getDemoSession()
+      .then((info) => {
+        if (cancelled) return;
+        if (info?.limits) {
+          setDemoLimits(info.limits);
+        }
+        if (info?.active) {
+          setDemoSession(info);
+          setDemoLimits({
+            sessionTtlMinutes: info.sessionTtlMinutes ?? 30,
+            maxPayments: info.maxPayments ?? 20,
+            maxAmountRupees: info.maxAmountRupees ?? 1000
+          });
+        } else {
+          setDemoSession(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDemoSession(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemoMode]);
+
+  useEffect(() => {
+    if (!isDemoMode || !demoSession?.expiresAt) return undefined;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setDemoNow(now);
+      if (now >= new Date(demoSession.expiresAt).getTime()) {
+        resetVisitorData();
+        setDemoSession(null);
+        setDemoNotice("Your demo session expired. Start a new one anytime.");
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isDemoMode, demoSession?.expiresAt]);
+
+  useEffect(() => {
+    if (isDemoMode && !demoSession?.active) {
+      return undefined;
+    }
     const source = new EventSource("/api/stream");
 
     source.onopen = () => {
@@ -267,6 +366,18 @@ export default function App() {
 
     source.onerror = () => {
       setConnectionState("reconnecting");
+      if (isDemoMode) {
+        getDemoSession()
+          .then((info) => {
+            if (!info?.active) {
+              source.close();
+              resetVisitorData();
+              setDemoSession(null);
+              setDemoNotice("Your demo session expired. Start a new one anytime.");
+            }
+          })
+          .catch(() => {});
+      }
     };
 
     source.addEventListener("payment_status", (event) => {
@@ -357,7 +468,7 @@ export default function App() {
     return () => {
       source.close();
     };
-  }, []);
+  }, [isDemoMode, demoSession?.active, demoSession?.merchantId]);
 
   const kpis = useMemo(() => computeKpis(payments), [payments]);
   const filteredPayments = useMemo(
@@ -368,15 +479,82 @@ export default function App() {
     () => payments.find((p) => p.id === selectedPaymentId) ?? null,
     [payments, selectedPaymentId]
   );
+  const maxAmountRupees = isDemoMode ? (demoLimits.maxAmountRupees ?? 1000) : 100_000;
+
+  function handleSessionExpiredError(err) {
+    if (isDemoMode && err?.code === "DEMO_SESSION_REQUIRED") {
+      resetVisitorData();
+      setDemoSession(null);
+      setDemoNotice("Your demo session expired. Start a new one anytime.");
+      return true;
+    }
+    return false;
+  }
+
+  async function handleStartDemo() {
+    setDemoBusy(true);
+    setDemoError("");
+    setDemoNotice("");
+    try {
+      const info = await startDemoSession();
+      resetVisitorData();
+      setDemoNow(Date.now());
+      setDemoSession(info);
+      setDemoLimits({
+        sessionTtlMinutes: info.sessionTtlMinutes ?? 30,
+        maxPayments: info.maxPayments ?? 20,
+        maxAmountRupees: info.maxAmountRupees ?? 1000
+      });
+    } catch (err) {
+      setDemoError(err?.message || "Could not start demo session.");
+    } finally {
+      setDemoBusy(false);
+    }
+  }
+
+  async function handleEndDemo() {
+    setDemoBusy(true);
+    try {
+      await endDemoSession();
+    } catch {
+      // Clear client state regardless
+    } finally {
+      resetVisitorData();
+      setDemoSession(null);
+      setDemoNotice("Demo session ended. Your temporary merchant and webhook were deactivated.");
+      setDemoBusy(false);
+    }
+  }
 
   async function handleCreatePayment(amountRupees, scenario) {
-    const created = await createPayment(amountRupees, scenario);
-    setScenariosById((prev) => {
-      const next = new Map(prev);
-      next.set(created.id, scenario);
-      return next;
-    });
-    return created;
+    try {
+      const created = await createPayment(amountRupees, scenario);
+      if (isDemoMode && typeof created?.paymentCount === "number") {
+        setDemoSession((prev) => (prev ? { ...prev, paymentCount: created.paymentCount } : prev));
+      }
+      setScenariosById((prev) => {
+        const next = new Map(prev);
+        next.set(created.id, scenario);
+        return next;
+      });
+      return created;
+    } catch (err) {
+      handleSessionExpiredError(err);
+      throw err;
+    }
+  }
+
+  async function handleCreateCheckoutSession(amountRupees, feePayer) {
+    try {
+      const created = await createCheckoutSession(amountRupees, feePayer);
+      if (isDemoMode && typeof created?.paymentCount === "number") {
+        setDemoSession((prev) => (prev ? { ...prev, paymentCount: created.paymentCount } : prev));
+      }
+      return created;
+    } catch (err) {
+      handleSessionExpiredError(err);
+      throw err;
+    }
   }
 
   async function handleCapture(paymentId) {
@@ -385,7 +563,9 @@ export default function App() {
     try {
       await capturePayment(paymentId);
     } catch (err) {
-      setErrorMessage(err?.message || "Could not capture payment.");
+      if (!handleSessionExpiredError(err)) {
+        setErrorMessage(err?.message || "Could not capture payment.");
+      }
     } finally {
       setBusyId(null);
     }
@@ -397,11 +577,31 @@ export default function App() {
     try {
       await refundPayment(paymentId);
     } catch (err) {
-      setErrorMessage(err?.message || "Could not refund payment.");
+      if (!handleSessionExpiredError(err)) {
+        setErrorMessage(err?.message || "Could not refund payment.");
+      }
     } finally {
       setBusyId(null);
     }
   }
+
+  if (isDemoMode && !demoSession?.active) {
+    return (
+      <DemoLanding
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+        limits={demoLimits}
+        busy={demoBusy}
+        errorMessage={demoError}
+        noticeMessage={demoNotice}
+        onStartDemo={handleStartDemo}
+      />
+    );
+  }
+
+  const demoRemainingMs = demoSession?.expiresAt
+    ? new Date(demoSession.expiresAt).getTime() - demoNow
+    : 0;
 
   const viewTitle = NAV_ITEMS.find((n) => n.id === activeView)?.label ?? "Overview";
 
@@ -473,12 +673,38 @@ export default function App() {
               {theme === "dark" ? <IconSun /> : <IconMoon />}
             </button>
 
+            <button type="button" className="btn btn-secondary" onClick={() => setCheckoutOpen(true)}>
+              Hosted checkout
+            </button>
+
             <button type="button" className="btn btn-primary" onClick={() => setModalOpen(true)}>
               <IconPlus />
               <span>New payment</span>
             </button>
           </div>
         </header>
+
+        {isDemoMode && demoSession?.active ? (
+          <div className="demo-bar" role="status">
+            <span className="demo-bar-item">
+              Temporary demo merchant <strong className="mono">{demoSession.merchantId.slice(0, 8)}</strong>
+            </span>
+            <span className="demo-bar-item tabular-nums">
+              Time left: <strong>{formatCountdown(demoRemainingMs)}</strong>
+            </span>
+            <span className="demo-bar-item tabular-nums">
+              Payments: <strong>{demoSession.paymentCount}/{demoSession.maxPayments}</strong>
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost demo-end-btn"
+              disabled={demoBusy}
+              onClick={handleEndDemo}
+            >
+              End session
+            </button>
+          </div>
+        ) : null}
 
         {errorMessage ? (
           <div className="error-box" role="alert">
@@ -658,8 +884,16 @@ export default function App() {
       <NewPaymentModal
         isOpen={modalOpen}
         payments={payments}
+        maxAmountRupees={maxAmountRupees}
         onSubmitPayment={handleCreatePayment}
         onClose={() => setModalOpen(false)}
+      />
+
+      <CheckoutModal
+        isOpen={checkoutOpen}
+        maxAmountRupees={maxAmountRupees}
+        onCreateSession={handleCreateCheckoutSession}
+        onClose={() => setCheckoutOpen(false)}
       />
 
       <div className="toast-stack" aria-live="polite" aria-label="Webhook notifications">

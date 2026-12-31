@@ -1,0 +1,26 @@
+# Localhost "Try demo" mode override — keeps defaults in infra/docker-compose.yml unchanged.
+# Usage:
+#   docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.demo.yml up -d --build --wait
+#   Open http://127.0.0.1:3001
+#
+# TEST MODE ONLY — pretend money only. Do not expose on a public network.
+services:
+  payments:
+    environment:
+      # Shared IP rate limit raised for up to 20 concurrent localhost demo visitors polling
+      # payments from the dashboard container. Per-key limit stays at the default 60/min.
+      PAYMENTS_RATE_LIMIT_IP_PER_MINUTE: "1200"
+      PAYMENTS_RATE_LIMIT_KEY_PER_MINUTE: "60"
+
+  dashboard:
+    environment:
+      DEMO_MODE: "true"
+      # 5s poll = 12 req/min per visitor API key (comfortably under 60/min per key).
+      DASHBOARD_POLL_INTERVAL_MS: "5000"
+      DEMO_SESSION_TTL_MS: "1800000"
+      DEMO_MAX_ACTIVE_SESSIONS: "20"
+      DEMO_MAX_PAYMENTS_PER_SESSION: "20"
+      DEMO_MAX_AMOUNT_RUPEES: "1000"
+      DEMO_CREATE_SESSION_LIMIT_PER_IP: "5"
+      DEMO_CREATE_SESSION_WINDOW_MS: "900000"
+      DEMO_CLEANUP_INTERVAL_MS: "15000"

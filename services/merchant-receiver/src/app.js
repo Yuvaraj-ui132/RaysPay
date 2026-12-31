@@ -252,6 +252,23 @@ export function createReceiverServer({
       return sendJson(res, 200, { ok: true, merchantId });
     }
 
+    if (req.method === "DELETE" && regMatch) {
+      const providedToken = req.headers["x-receiver-admin-token"];
+      if (!safeTokenEquals(validatedAdminToken, typeof providedToken === "string" ? providedToken.trim() : "")) {
+        return sendJson(res, 401, { code: "UNAUTHORIZED", message: "Invalid or missing receiver admin token" });
+      }
+      const merchantIdRaw = decodeURIComponent(regMatch[1]);
+      if (!UUID_RE.test(merchantIdRaw)) {
+        return sendJson(res, 400, { code: "INVALID_MERCHANT_ID", message: "merchantId must be a valid UUID" });
+      }
+      const merchantId = merchantIdRaw.toLowerCase();
+      const removed = merchantSecrets.delete(merchantId);
+      if (removed) {
+        saveMerchantSecrets(secretsFile, merchantSecrets);
+      }
+      return sendJson(res, 200, { ok: true, merchantId, removed });
+    }
+
     if (req.method === "POST" && (urlPath === "/webhooks" || urlPath === "/")) {
       let rawBody;
       try {

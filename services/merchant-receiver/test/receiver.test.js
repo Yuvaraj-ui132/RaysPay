@@ -244,4 +244,50 @@ describe("merchant-receiver", () => {
     expect(goodWebhook.status).toBe(200);
     expect(srv.events).toHaveLength(1);
   });
+
+  it("removes a merchant webhook secret via authenticated DELETE and persists the removal", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rayspay-recv-del-"));
+    const secretsFile = path.join(tmpDir, "merchant-secrets.json");
+
+    srv = await start({ secretsFile });
+    expect((await registerSecret(srv.url, MERCHANT_A, SECRET_A)).status).toBe(200);
+
+    // Auth & validation checks
+    expect((await fetch(`${srv.url}/internal/merchants/${MERCHANT_A}/webhook-secret`, { method: "DELETE" })).status).toBe(401);
+    expect(
+      (await fetch(`${srv.url}/internal/merchants/${MERCHANT_A}/webhook-secret`, {
+        method: "DELETE",
+        headers: { "x-receiver-admin-token": "wrong-token-that-is-long-enough" }
+      })).status
+    ).toBe(401);
+    expect(
+      (await fetch(`${srv.url}/internal/merchants/not-a-uuid/webhook-secret`, {
+        method: "DELETE",
+        headers: { "x-receiver-admin-token": ADMIN_TOKEN }
+      })).status
+    ).toBe(400);
+
+    // Delete removes the secret and persists to disk
+    const delRes = await fetch(`${srv.url}/internal/merchants/${MERCHANT_A}/webhook-secret`, {
+      method: "DELETE",
+      headers: { "x-receiver-admin-token": ADMIN_TOKEN }
+    });
+    expect(delRes.status).toBe(200);
+    expect(await delRes.json()).toEqual({ ok: true, merchantId: MERCHANT_A, removed: true });
+
+    // Deleting again returns removed: false
+    const delAgain = await fetch(`${srv.url}/internal/merchants/${MERCHANT_A}/webhook-secret`, {
+      method: "DELETE",
+      headers: { "x-receiver-admin-token": ADMIN_TOKEN }
+    });
+    expect(delAgain.status).toBe(200);
+    expect(await delAgain.json()).toEqual({ ok: true, merchantId: MERCHANT_A, removed: false });
+
+    // Future webhook for that merchant is rejected (both before and after restart)
+    const payload = { event: "payment.captured", paymentId: "p-del", merchantId: MERCHANT_A };
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payload, { secret: SECRET_A, eventId: "evt-del-1" }))).status).toBe(401);
+    await srv.stop();
+    srv = await start({ secretsFile });
+    expect((await fetch(`${srv.url}/webhooks`, makeSignedRequest(payload, { secret: SECRET_A, eventId: "evt-del-2" }))).status).toBe(401);
+  });
 });

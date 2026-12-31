@@ -73,12 +73,28 @@ function parseAllowedHosts(env, name, defaults) {
   return hosts;
 }
 
+function parseBoolean(env, name, fallback) {
+  const raw = env[name];
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return fallback;
+  }
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === "true") return true;
+  if (normalized === "false") return false;
+  throw new Error(`Invalid boolean value for ${name} (expected 'true' or 'false')`);
+}
+
 export function loadConfig(env = process.env) {
   const paymentsBaseUrl = requireUrl(env, "PAYMENTS_BASE_URL");
   const receiverBaseUrl = requireUrl(env, "RECEIVER_BASE_URL");
   const webhookTargetUrl = requireUrl(env, "DASHBOARD_WEBHOOK_URL");
   const paymentsAdminToken = requireSecret(env, "PAYMENTS_ADMIN_TOKEN", 24);
   const receiverAdminToken = requireSecret(env, "RECEIVER_ADMIN_TOKEN", 24);
+  const demoMode = parseBoolean(env, "DEMO_MODE", false);
+  const demoMaxAmountRupees = parsePositiveInt(env, "DEMO_MAX_AMOUNT_RUPEES", 1000);
+  if (demoMaxAmountRupees > 100_000) {
+    throw new Error("Invalid value for DEMO_MAX_AMOUNT_RUPEES (must be <= 100000)");
+  }
 
   return {
     port: parsePositiveInt(env, "PORT", 3001),
@@ -93,6 +109,14 @@ export function loadConfig(env = process.env) {
     maxSseClients: parsePositiveInt(env, "DASHBOARD_MAX_SSE_CLIENTS", 20),
     rateLimitPerMinute: parsePositiveInt(env, "DASHBOARD_RATE_LIMIT_PER_MINUTE", 120),
     upstreamTimeoutMs: parsePositiveInt(env, "DASHBOARD_UPSTREAM_TIMEOUT_MS", 5000),
-    allowedHosts: parseAllowedHosts(env, "DASHBOARD_ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)
+    allowedHosts: parseAllowedHosts(env, "DASHBOARD_ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS),
+    demoMode,
+    demoSessionTtlMs: parsePositiveInt(env, "DEMO_SESSION_TTL_MS", 30 * 60 * 1000),
+    demoMaxActiveSessions: parsePositiveInt(env, "DEMO_MAX_ACTIVE_SESSIONS", 20),
+    demoMaxPaymentsPerSession: parsePositiveInt(env, "DEMO_MAX_PAYMENTS_PER_SESSION", 20),
+    demoMaxAmountRupees,
+    demoCreateSessionLimitPerIp: parsePositiveInt(env, "DEMO_CREATE_SESSION_LIMIT_PER_IP", 5),
+    demoCreateSessionWindowMs: parsePositiveInt(env, "DEMO_CREATE_SESSION_WINDOW_MS", 15 * 60 * 1000),
+    demoCleanupIntervalMs: parsePositiveInt(env, "DEMO_CLEANUP_INTERVAL_MS", 15_000)
   };
 }

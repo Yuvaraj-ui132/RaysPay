@@ -270,6 +270,7 @@ node scripts/e2e-payment-flow.mjs
 - **In-memory simulator callbacks:** Pending callbacks live in memory and are lost if `rays-simulator` restarts.
 - **Single demo merchant:** The dashboard creates one demo merchant on startup and computes KPIs from its last `100` payments.
 - **Checkout session checks in E2E:** `scripts/e2e-payment-flow.mjs` tests the payment, ledger, hookmend, and dashboard SSE loop; full hosted checkout e2e runs in `Yuvaraj-ui132/Rays`.
+- **"Try demo" multi-visitor mode (`DEMO_MODE=true`):** Opt-in via `infra/docker-compose.demo.yml` (default `DEMO_MODE=false` stays single-merchant). Disables demo merchants/webhooks on expiry and restart; **LedgerGuard entries are permanent**. See [docs/DEMO-MODE.md](./docs/DEMO-MODE.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

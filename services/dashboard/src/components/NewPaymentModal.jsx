@@ -2,7 +2,13 @@ import React, { useEffect, useState } from "react";
 import { FAKE_PAYMENT_METHODS, SCENARIO_OPTIONS, formatRupeesFromPaise } from "../paymentUi.js";
 import { IconCheck, IconClose } from "./Icons.jsx";
 
-export default function NewPaymentModal({ isOpen, payments, onSubmitPayment, onClose }) {
+export default function NewPaymentModal({
+  isOpen,
+  payments,
+  maxAmountRupees = 100_000,
+  onSubmitPayment,
+  onClose
+}) {
   const [amountInput, setAmountInput] = useState("100");
   const [scenario, setScenario] = useState("success");
   const [method, setMethod] = useState("test_card");
@@ -50,8 +56,8 @@ export default function NewPaymentModal({ isOpen, payments, onSubmitPayment, onC
     setFormError("");
 
     const parsedAmount = Number(amountInput.trim());
-    if (!Number.isInteger(parsedAmount) || parsedAmount < 1 || parsedAmount > 100_000) {
-      setFormError("Enter a whole rupee amount between 1 and 100000.");
+    if (!Number.isInteger(parsedAmount) || parsedAmount < 1 || parsedAmount > maxAmountRupees) {
+      setFormError(`Enter a whole rupee amount between 1 and ${maxAmountRupees}.`);
       return;
     }
 
@@ -139,7 +145,7 @@ export default function NewPaymentModal({ isOpen, payments, onSubmitPayment, onC
               name="amountRupees"
               type="number"
               min="1"
-              max="100000"
+              max={maxAmountRupees}
               step="1"
               required
               value={amountInput}
