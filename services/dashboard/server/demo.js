@@ -31,9 +31,10 @@ export function parseCookies(headerValue) {
   return out;
 }
 
-export function formatSessionCookie(name, value, maxAgeSeconds) {
+export function formatSessionCookie(name, value, maxAgeSeconds, { secure = false } = {}) {
   const safeMaxAge = Math.max(0, Math.floor(maxAgeSeconds));
-  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${safeMaxAge}`;
+  const secureAttr = secure ? "; Secure" : "";
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${safeMaxAge}${secureAttr}`;
 }
 
 export async function bootstrapMerchant({

@@ -314,6 +314,7 @@ describe("DEMO_MODE two-visitor isolation, limits, expiry, and cleanup", () => {
     expect(setCookieA).toContain("HttpOnly");
     expect(setCookieA).toContain("SameSite=Lax");
     expect(setCookieA).toContain("Path=/");
+    expect(setCookieA).not.toContain("; Secure");
     const cookieA = extractCookiePair(setCookieA);
     const cookieB = extractCookiePair(resB.headers.get("set-cookie"));
     const bodyA = await resA.json();
@@ -486,6 +487,7 @@ describe("DEMO_MODE two-visitor isolation, limits, expiry, and cleanup", () => {
     const endRes = await fetch(`${url}/api/demo/end`, { method: "POST", headers: { Cookie: cookie2 } });
     expect(endRes.status).toBe(200);
     expect(endRes.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(endRes.headers.get("set-cookie")).not.toContain("; Secure");
     expect(up.merchants.get(body2.merchantId).status).toBe("disabled");
 
     // Restart sweep disables only active "Rayspay Demo Session " merchants
@@ -495,5 +497,24 @@ describe("DEMO_MODE two-visitor isolation, limits, expiry, and cleanup", () => {
     expect(sweep.disabledCount).toBe(1);
     expect(up.merchants.get(leftover.merchantId).status).toBe("disabled");
     expect(up.merchants.get(normal.merchantId).status).toBe("active");
+  });
+
+  it("sets and clears demo session cookie with Secure when DASHBOARD_COOKIE_SECURE=true", async () => {
+    const { url } = await boot({ DASHBOARD_COOKIE_SECURE: "true" });
+    const startRes = await fetch(`${url}/api/demo/start`, { method: "POST" });
+    expect(startRes.status).toBe(201);
+    const startCookie = startRes.headers.get("set-cookie") ?? "";
+    expect(startCookie).toContain("HttpOnly");
+    expect(startCookie).toContain("SameSite=Lax");
+    expect(startCookie).toContain("; Secure");
+
+    const endRes = await fetch(`${url}/api/demo/end`, {
+      method: "POST",
+      headers: { Cookie: extractCookiePair(startCookie) }
+    });
+    expect(endRes.status).toBe(200);
+    const endCookie = endRes.headers.get("set-cookie") ?? "";
+    expect(endCookie).toContain("Max-Age=0");
+    expect(endCookie).toContain("; Secure");
   });
 });

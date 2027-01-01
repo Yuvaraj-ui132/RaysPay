@@ -173,6 +173,7 @@ export function createDashboardApp({
   app.disable("x-powered-by");
 
   const demoMode = Boolean(config.demoMode);
+  const cookieSecure = Boolean(config.cookieSecure);
   const maxRupees = demoMode ? (config.demoMaxAmountRupees ?? 1000) : MAX_RUPEES;
   const maxPaymentsPerSession = config.demoMaxPaymentsPerSession ?? 20;
   const sessionTtlMs = config.demoSessionTtlMs ?? 30 * 60 * 1000;
@@ -496,7 +497,10 @@ export function createDashboardApp({
   }
 
   function clearAuthCookie(res) {
-    res.setHeader("Set-Cookie", formatStrictSessionCookie(SESSION_COOKIE_NAME, "", 0));
+    res.setHeader(
+      "Set-Cookie",
+      formatStrictSessionCookie(SESSION_COOKIE_NAME, "", 0, { secure: cookieSecure })
+    );
   }
 
   function registerAuthSession(rawToken, profile, clientIp) {
@@ -709,7 +713,9 @@ export function createDashboardApp({
       }, clientIp);
       res.setHeader(
         "Set-Cookie",
-        formatStrictSessionCookie(SESSION_COOKIE_NAME, rawToken, config.sessionCookieMaxAgeSeconds ?? 86_400)
+        formatStrictSessionCookie(SESSION_COOKIE_NAME, rawToken, config.sessionCookieMaxAgeSeconds ?? 86_400, {
+          secure: cookieSecure
+        })
       );
       return res.status(201).json({
         active: true,
@@ -783,7 +789,9 @@ export function createDashboardApp({
       }, clientIp);
       res.setHeader(
         "Set-Cookie",
-        formatStrictSessionCookie(SESSION_COOKIE_NAME, rawToken, config.sessionCookieMaxAgeSeconds ?? 86_400)
+        formatStrictSessionCookie(SESSION_COOKIE_NAME, rawToken, config.sessionCookieMaxAgeSeconds ?? 86_400, {
+          secure: cookieSecure
+        })
       );
       return res.status(200).json({
         active: true,
@@ -861,7 +869,7 @@ export function createDashboardApp({
     try {
       const { rawToken, session } = await demoManager.createSession();
       const maxAgeSec = Math.max(1, Math.floor(sessionTtlMs / 1000));
-      res.setHeader("Set-Cookie", formatSessionCookie(DEMO_COOKIE_NAME, rawToken, maxAgeSec));
+      res.setHeader("Set-Cookie", formatSessionCookie(DEMO_COOKIE_NAME, rawToken, maxAgeSec, { secure: cookieSecure }));
       res.setHeader("Cache-Control", "no-store");
       return res.status(201).json(demoManager.serializeSession(session));
     } catch (err) {
@@ -877,7 +885,7 @@ export function createDashboardApp({
       return sendError(res, 404, "NOT_FOUND", "Demo sessions are disabled");
     }
     await demoManager.endSessionFromCookieHeader(req.headers.cookie).catch(() => false);
-    res.setHeader("Set-Cookie", formatSessionCookie(DEMO_COOKIE_NAME, "", 0));
+    res.setHeader("Set-Cookie", formatSessionCookie(DEMO_COOKIE_NAME, "", 0, { secure: cookieSecure }));
     res.setHeader("Cache-Control", "no-store");
     return res.status(200).json({ ok: true });
   });

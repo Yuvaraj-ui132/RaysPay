@@ -252,6 +252,7 @@ describe("normal-mode merchant login, isolation, CSRF, and X-Forwarded-For", () 
       const setCookieA = sA.headers.get("set-cookie") ?? "";
       expect(setCookieA).toContain("HttpOnly");
       expect(setCookieA).toContain("SameSite=Strict");
+      expect(setCookieA).not.toContain("; Secure");
       const cookieA = setCookieA.split(";")[0];
 
       const signupXff = upstream.seenXff.find((e) => e.path === "/v1/auth/signup");
@@ -340,6 +341,7 @@ describe("normal-mode merchant login, isolation, CSRF, and X-Forwarded-For", () 
       expect(lo.status).toBe(200);
       expect((lo.headers.get("set-cookie") ?? "")).toContain("SameSite=Strict");
       expect((lo.headers.get("set-cookie") ?? "")).toContain("Max-Age=0");
+      expect((lo.headers.get("set-cookie") ?? "")).not.toContain("; Secure");
     } finally {
       close();
       await new Promise((r) => server.close(r));
@@ -385,6 +387,73 @@ describe("normal-mode merchant login, isolation, CSRF, and X-Forwarded-For", () 
       const limited = await fetch(`${baseUrl}/api/auth/session`);
       expect(limited.status).toBe(429);
       expect((await limited.json()).code).toBe("RATE_LIMIT_EXCEEDED");
+    } finally {
+      close();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it("sets Secure on login and signup cookies and clears with Secure when cookieSecure=true", async () => {
+    const upstream = makeUpstreamFake();
+    const { app, close } = createDashboardApp({
+      config: { ...BASE_CONFIG, cookieSecure: true },
+      fetchFn: upstream.fetchFn
+    });
+    const { server, baseUrl } = await startServer(app);
+    try {
+      const signup = await fetch(`${baseUrl}/api/auth/signup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          businessName: "Secure Corp",
+          email: "secure@example.com",
+          password: "secure-password-1234"
+        })
+      });
+      expect(signup.status).toBe(201);
+      const signupJson = await signup.json();
+      const signupCookie = signup.headers.get("set-cookie") ?? "";
+      expect(signupCookie).toContain("HttpOnly");
+      expect(signupCookie).toContain("SameSite=Strict");
+      expect(signupCookie).toContain("; Secure");
+
+      const login = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: "secure@example.com",
+          password: "secure-password-1234"
+        })
+      });
+      expect(login.status).toBe(200);
+      const loginCookie = login.headers.get("set-cookie") ?? "";
+      expect(loginCookie).toContain("HttpOnly");
+      expect(loginCookie).toContain("SameSite=Strict");
+      expect(loginCookie).toContain("; Secure");
+      const pair = loginCookie.split(";")[0];
+
+      // Logout clears with Secure
+      const logout = await fetch(`${baseUrl}/api/auth/logout`, {
+        method: "POST",
+        headers: { Cookie: pair }
+      });
+      expect(logout.status).toBe(200);
+      const logoutCookie = logout.headers.get("set-cookie") ?? "";
+      expect(logoutCookie).toContain("Max-Age=0");
+      expect(logoutCookie).toContain("; Secure");
+
+      // Revoked/disabled session clear via clearAuthCookie includes Secure
+      const signupPair = signupCookie.split(";")[0];
+      upstream.merchants.get(signupJson.merchantId).disabled = true;
+      const disabledCall = await fetch(`${baseUrl}/api/payments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: signupPair },
+        body: JSON.stringify({ amountRupees: 10, scenario: "success" })
+      });
+      expect(disabledCall.status).toBe(401);
+      const clearHeader = disabledCall.headers.get("set-cookie") ?? "";
+      expect(clearHeader).toContain("Max-Age=0");
+      expect(clearHeader).toContain("; Secure");
     } finally {
       close();
       await new Promise((r) => server.close(r));

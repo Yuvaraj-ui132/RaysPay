@@ -159,6 +159,7 @@ describe("dashboard config fail-closed rules", () => {
     });
     expect(cfg.demoMode).toBe(false);
     expect(cfg.signupEnabled).toBe(false);
+    expect(cfg.cookieSecure).toBe(false);
     expect(cfg.paymentsAdminToken).toBeNull();
     expect(cfg.pollIntervalMs).toBe(3000);
     expect(cfg.balanceRetryCooldownMs).toBe(15000);
@@ -172,10 +173,22 @@ describe("dashboard config fail-closed rules", () => {
       DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
       RECEIVER_ADMIN_TOKEN: "receiver-admin-token-at-least-24-chars",
       PAYMENTS_AUTH_SIGNUP_ENABLED: "true",
+      DASHBOARD_COOKIE_SECURE: "true",
       DASHBOARD_ALLOWED_HOSTS: "localhost, 127.0.0.1, Dashboard.Internal"
     });
     expect(custom.signupEnabled).toBe(true);
+    expect(custom.cookieSecure).toBe(true);
     expect(custom.allowedHosts).toEqual(["localhost", "127.0.0.1", "dashboard.internal"]);
+
+    expect(() =>
+      loadConfig({
+        PAYMENTS_BASE_URL: "http://payments:8080",
+        RECEIVER_BASE_URL: "http://receiver:4001",
+        DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
+        RECEIVER_ADMIN_TOKEN: "receiver-admin-token-at-least-24-chars",
+        DASHBOARD_COOKIE_SECURE: "yes"
+      })
+    ).toThrow(/DASHBOARD_COOKIE_SECURE/);
   });
 });
 

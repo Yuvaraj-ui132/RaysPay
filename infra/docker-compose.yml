@@ -318,6 +318,8 @@ services:
       DASHBOARD_WEBHOOK_URL: http://merchant-receiver:4001/webhooks
       RECEIVER_ADMIN_TOKEN: ${RECEIVER_ADMIN_TOKEN}
       PAYMENTS_AUTH_SIGNUP_ENABLED: ${PAYMENTS_AUTH_SIGNUP_ENABLED:-false}
+      # HTTPS deployments MUST set DASHBOARD_COOKIE_SECURE=true so login and demo cookies include Secure.
+      DASHBOARD_COOKIE_SECURE: ${DASHBOARD_COOKIE_SECURE:-false}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

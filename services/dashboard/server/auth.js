@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 
 export const SESSION_COOKIE_NAME = "rayspay_session";
 
-export function formatStrictSessionCookie(name, value, maxAgeSeconds) {
+export function formatStrictSessionCookie(name, value, maxAgeSeconds, { secure = false } = {}) {
   const safeMaxAge = Math.max(0, Math.floor(maxAgeSeconds));
-  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${safeMaxAge}`;
+  const secureAttr = secure ? "; Secure" : "";
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${safeMaxAge}${secureAttr}`;
 }
 
 /**
