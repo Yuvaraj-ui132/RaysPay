@@ -371,4 +371,23 @@ describe("normal-mode merchant login, isolation, CSRF, and X-Forwarded-For", () 
       await new Promise((r) => server.close(r));
     }
   });
+
+  it("rate-limits GET /api/auth/session", async () => {
+    const upstream = makeUpstreamFake();
+    const { app, close } = createDashboardApp({
+      config: { ...BASE_CONFIG, rateLimitPerMinute: 2 },
+      fetchFn: upstream.fetchFn
+    });
+    const { server, baseUrl } = await startServer(app);
+    try {
+      expect((await fetch(`${baseUrl}/api/auth/session`)).status).toBe(200);
+      expect((await fetch(`${baseUrl}/api/auth/session`)).status).toBe(200);
+      const limited = await fetch(`${baseUrl}/api/auth/session`);
+      expect(limited.status).toBe(429);
+      expect((await limited.json()).code).toBe("RATE_LIMIT_EXCEEDED");
+    } finally {
+      close();
+      await new Promise((r) => server.close(r));
+    }
+  });
 });

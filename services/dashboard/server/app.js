@@ -232,6 +232,16 @@ export function createDashboardApp({
     handler: (_req, res) => sendError(res, 429, "RATE_LIMIT_EXCEEDED", "Too many requests")
   });
 
+  const authSessionLimiter = rateLimit({
+    windowMs: 60_000,
+    max: config.rateLimitPerMinute ?? 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: rateLimitKey,
+    validate: rateLimitValidate,
+    handler: (_req, res) => sendError(res, 429, "RATE_LIMIT_EXCEEDED", "Too many requests")
+  });
+
   const sseLimiter = rateLimit({
     windowMs: 60_000,
     max: config.rateLimitPerMinute ?? 120,
@@ -587,7 +597,7 @@ export function createDashboardApp({
     res.status(200).json({ status: "UP", service: "rayspay-dashboard", demoMode });
   });
 
-  app.get("/api/auth/session", async (req, res) => {
+  app.get("/api/auth/session", authSessionLimiter, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if (demoMode) {
       return res.status(200).json({ demoMode: true, active: false, signupEnabled: false });
