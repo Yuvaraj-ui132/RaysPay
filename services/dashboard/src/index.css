@@ -1357,6 +1357,20 @@ body {
   display: block;
 }
 
+.auth-tabs {
+  margin-bottom: 14px;
+}
+
+.auth-form {
+  text-align: left;
+  margin-bottom: 8px;
+}
+
+.auth-hint {
+  margin: -4px 0 6px;
+  font-size: 12px;
+}
+
 .demo-landing-main {
   flex: 1;
   display: flex;

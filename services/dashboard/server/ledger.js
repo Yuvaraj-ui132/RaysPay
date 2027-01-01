@@ -5,11 +5,16 @@
 export async function readMerchantBalance({
   paymentsBaseUrl,
   apiKey,
+  clientIp = "",
   timeoutMs = 5000,
   fetchFn = globalThis.fetch
 }) {
+  const headers = { Authorization: `Bearer ${apiKey}` };
+  if (clientIp) {
+    headers["X-Forwarded-For"] = clientIp;
+  }
   const res = await fetchFn(`${paymentsBaseUrl}/v1/balances`, {
-    headers: { Authorization: `Bearer ${apiKey}` },
+    headers,
     signal: AbortSignal.timeout(timeoutMs)
   });
   if (!res.ok) {

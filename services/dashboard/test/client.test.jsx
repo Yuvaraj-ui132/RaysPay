@@ -151,6 +151,26 @@ describe("verification stepper derivation", () => {
   });
 });
 
+function stubActiveAuthSession() {
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    if (url === "/api/auth/session") {
+      return {
+        ok: true,
+        text: async () => JSON.stringify({
+          demoMode: false,
+          active: true,
+          signupEnabled: false,
+          merchantId: "33333333-3333-4333-8333-333333333333",
+          name: "Test Merchant",
+          displayName: "Test Merchant",
+          email: "merchant@example.com"
+        })
+      };
+    }
+    return { ok: false, status: 404, text: async () => "{}" };
+  }));
+}
+
 describe("App component", () => {
   afterEach(() => {
     cleanup();
@@ -158,11 +178,12 @@ describe("App component", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows TEST MODE banner, fake payment method options, and zero inline styles", () => {
+  it("shows TEST MODE banner, fake payment method options, and zero inline styles", async () => {
     vi.stubGlobal("EventSource", MockEventSource);
+    stubActiveAuthSession();
     const { container } = render(<App />);
 
-    expect(screen.getByText("TEST MODE — fake money. No real cards, no real payments.")).toBeTruthy();
+    expect(await screen.findByText("TEST MODE — fake money. No real cards, no real payments.")).toBeTruthy();
     const es = MockEventSource.instances[0];
     expect(es).toBeTruthy();
 
@@ -213,12 +234,13 @@ describe("App component", () => {
     expect(document.querySelectorAll("style").length).toBe(0);
   });
 
-  it("switches the header logo between light and dark mode variants", () => {
+  it("switches the header logo between light and dark mode variants", async () => {
     vi.stubGlobal("EventSource", MockEventSource);
+    stubActiveAuthSession();
     window.localStorage.setItem("rayspay-dashboard-theme", "light");
     render(<App />);
 
-    const logo = screen.getByAltText("Rayspay");
+    const logo = await screen.findByAltText("Rayspay");
     expect(logo.getAttribute("src")).toContain("rayspay-logo-light");
 
     fireEvent.click(screen.getByRole("button", { name: "Switch to dark mode" }));
@@ -230,9 +252,11 @@ describe("App component", () => {
     expect(screen.getByAltText("Rayspay").getAttribute("src")).toContain("rayspay-logo-light");
   });
 
-  it("shows 'Balance unavailable' instead of zero or stale amount when balances fail", () => {
+  it("shows 'Balance unavailable' instead of zero or stale amount when balances fail", async () => {
     vi.stubGlobal("EventSource", MockEventSource);
+    stubActiveAuthSession();
     render(<App />);
+    await screen.findByRole("button", { name: /New payment/i });
     const es = MockEventSource.instances[0];
 
     act(() => {
@@ -285,5 +309,28 @@ describe("App component", () => {
     } finally {
       meta.remove();
     }
+  });
+
+  it("hides signup tab when signupEnabled is false and shows it when true", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      text: async () => JSON.stringify({ demoMode: false, active: false, signupEnabled: false })
+    })));
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Sign in to Rayspay" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "Sign up" })).toBeNull();
+    expect(MockEventSource.instances).toHaveLength(0);
+
+    cleanup();
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      text: async () => JSON.stringify({ demoMode: false, active: false, signupEnabled: true })
+    })));
+    render(<App />);
+    const signupTab = await screen.findByRole("tab", { name: "Sign up" });
+    fireEvent.click(signupTab);
+    expect(screen.getByRole("heading", { name: "Create a merchant account" })).toBeTruthy();
+    expect(screen.getByLabelText("Business name")).toBeTruthy();
   });
 });

@@ -108,7 +108,7 @@ flowchart LR
     Browser["Browser (127.0.0.1:3001)"] --> Dashboard["dashboard"]
     Receiver["merchant-receiver"]
   end
-  subgraph Rays["Rays (pinned v0.6.2 in compose)"]
+  subgraph Rays["Rays (pinned v0.7.0 in compose)"]
     Payments["rays-payments"]
     Simulator["rays-simulator"]
     Checkout["rays-checkout (127.0.0.1:3002)"]
@@ -154,9 +154,9 @@ Capturing **Rs 100.00** (`10000` paise) takes a **2%** fee (`200` paise, rounded
 
 | Part | Pinned in `infra/docker-compose.yml` | Stripe-world equivalent | Docs & Source |
 | :--- | :--- | :--- | :--- |
-| **Rays gateway** | `rays-payments:v0.6.2` | PaymentIntents API | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [API docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/API.md) |
-| **Rays simulator** | `rays-simulator:v0.6.2` | Test-mode card network / bank | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [Simulator docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/SIMULATOR.md) |
-| **Rays checkout** | `rays-checkout:v0.6.2` | Stripe Checkout (hosted page) | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [Checkout docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/CHECKOUT.md) |
+| **Rays gateway** | `rays-payments:v0.7.0` | PaymentIntents API | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [API docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/API.md) |
+| **Rays simulator** | `rays-simulator:v0.7.0` | Test-mode card network / bank | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [Simulator docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/SIMULATOR.md) |
+| **Rays checkout** | `rays-checkout:v0.7.0` | Stripe Checkout (hosted page) | [Rays](https://github.com/Yuvaraj-ui132/Rays) · [Checkout docs](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/CHECKOUT.md) |
 | **LedgerGuard** | `ledgerguard:v1.0.2` | Internal double-entry ledger | [LedgerGuard](https://github.com/Yuvaraj-ui132/Ledgerguard) · [Contract](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/LEDGER-CONTRACT.md) |
 | **hookmend** | `hookmend:v2.1.2` | Webhook delivery system | [hookmend](https://github.com/Yuvaraj-ui132/hookmend) · [Webhooks](./docs/WEBHOOKS.md) |
 | **Dashboard** | `services/dashboard` (built locally) | Dashboard (demo slice) | [Source](./services/dashboard) · [Docs](./docs/DASHBOARD.md) |
@@ -268,9 +268,11 @@ node scripts/e2e-payment-flow.mjs
 ### Known Limitations
 
 - **Fake money only:** No real cards, banks, UPI, or payouts. `ALLOW_PRIVATE_DOWNSTREAM=true` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true` are enabled for the local demo stack only.
-- **Webhook encryption key (`OUTGOING_SECRETS_KEY`):** `rays-payments:v0.6.2` requests per-merchant outgoing signing secrets from `hookmend v2.1.2` (encrypted in MongoDB with AES-256-GCM). **Losing or changing `OUTGOING_SECRETS_KEY` breaks decryption of stored secrets** and requires recreating the Hookmend MongoDB volume (`down -v`) or re-encrypting offline.
+- **Webhook encryption key (`OUTGOING_SECRETS_KEY`):** `rays-payments:v0.7.0` requests per-merchant outgoing signing secrets from `hookmend v2.1.2` (encrypted in MongoDB with AES-256-GCM). **Losing or changing `OUTGOING_SECRETS_KEY` breaks decryption of stored secrets** and requires recreating the Hookmend MongoDB volume (`down -v`) or re-encrypting offline.
 - **Shared ingest secret env var:** All merchant sources created by `rays-payments` reference `RAYSPAY_INGEST_SECRET`.
-- **No DB locks held during HTTP calls:** As of **Rays `v0.6.2`** (Flyway `V8`–`V10`), `OutboxRelay`, webhook register/delete, `confirm`, checkout start, capture, auto-capture, and refund all run outbound HTTP calls **outside** database transactions using leased intent tables. Capture/refund returning `503` remain `PENDING` and may complete later; unknown outcomes and repeated non-ledger failures move to `NEEDS_REVIEW` (blocking new ops on the payment until retried via `POST /v1/admin/ledger-ops/{id}/retry` or closed with an audited reason via `POST /v1/admin/ledger-ops/{id}/close`; closing does not call LedgerGuard or mutate `payments.status`). Disabling a merchant also blocks viewing and paying unpaid hosted checkout sessions (`404 NOT_FOUND`).
+- **Proxy header trust (`PAYMENTS_TRUST_PROXY_HOPS=1`):** The dashboard overwrites browser-supplied `X-Forwarded-For` with the direct client socket IP before calling Rays. **This is safe only while Rays port `8080` stays private** (`127.0.0.1` / internal Docker network).
+- **Dashboard auth (`DEMO_MODE=false`):** No shared merchant or `PAYMENTS_ADMIN_TOKEN` is given to the dashboard; merchants authenticate via `HttpOnly; SameSite=Strict` session cookies (public signup off by default: `PAYMENTS_AUTH_SIGNUP_ENABLED=false`).
+- **No DB locks held during HTTP calls:** As of **Rays `v0.7.0`** (Flyway `V8`–`V11`), `OutboxRelay`, webhook register/delete, `confirm`, checkout start, capture, auto-capture, refund, and bcrypt signup/login all run slow/outbound work **outside** database transactions. Capture/refund returning `503` remain `PENDING` and may complete later; unknown outcomes and repeated non-ledger failures move to `NEEDS_REVIEW` (blocking new ops on the payment until retried via `POST /v1/admin/ledger-ops/{id}/retry` or closed with an audited reason via `POST /v1/admin/ledger-ops/{id}/close`; closing does not call LedgerGuard or mutate `payments.status`). Disabling a merchant revokes its sessions and blocks viewing and paying unpaid hosted checkout sessions (`404 NOT_FOUND`).
 - **Sandbox reversal approver:** Automatic approval by `rayspay-sandbox-approver` satisfies LedgerGuard's distinct-identity check for test mode only; it is not real four-eyes control.
 - **Dashboard polls once a second:** Polls `payments`, `LedgerGuard`, and `merchant-receiver` roughly every second while a browser is connected; caps concurrent SSE streams at `20`.
 - **In-memory simulator callbacks:** Pending callbacks live in memory and are lost if `rays-simulator` restarts.
@@ -283,16 +285,17 @@ node scripts/e2e-payment-flow.mjs
 <!-- ROADMAP -->
 ## Roadmap
 
-- [x] Hosted checkout page (`services/checkout`) — pinned as `rays-checkout:v0.6.2` on `127.0.0.1:3002`
-- [x] Multi-merchant admin API & configurable `fee_payer` — shipped in **Rays `v0.2.0`** / pinned `v0.6.2`
-- [x] Append-only SHA-256 hash-chained admin audit log — shipped in **Rays `v0.2.0`** / pinned `v0.6.2`
-- [x] Per-merchant Draft-07 webhook schema provisioning & `v2.1.2` replay-safe HMAC — pinned via **Rays `v0.6.2`** & **hookmend `v2.1.2`**
-- [x] Upgrade `infra/docker-compose.yml` to **Rays `v0.6.2`** (incl. `rays-checkout`) and **hookmend `v2.1.2`**
+- [x] Hosted checkout page (`services/checkout`) — pinned as `rays-checkout:v0.7.0` on `127.0.0.1:3002`
+- [x] Multi-merchant admin API & configurable `fee_payer` — shipped in **Rays `v0.2.0`** / pinned `v0.7.0`
+- [x] Append-only SHA-256 hash-chained admin audit log — shipped in **Rays `v0.2.0`** / pinned `v0.7.0`
+- [x] Per-merchant Draft-07 webhook schema provisioning & `v2.1.2` replay-safe HMAC — pinned via **Rays `v0.7.0`** & **hookmend `v2.1.2`**
+- [x] Upgrade `infra/docker-compose.yml` to **Rays `v0.7.0`** (incl. `rays-checkout`) and **hookmend `v2.1.2`**
 - [x] Per-merchant outgoing webhook signing secrets end-to-end (**Rays `v0.4.0+`**, **hookmend `v2.1.2`**, `merchant-receiver` per-merchant store)
 - [x] Non-transactional `OutboxRelay`, webhook sync, confirm, and checkout start (**Rays `v0.5.0`**, Flyway `V8`)
 - [x] Non-transactional capture, auto-capture, and refund via durable `ledger_ops` (**Rays `v0.6.0`**, Flyway `V9`)
 - [x] Audited `NEEDS_REVIEW` close endpoint & `CVE-2026-124747` Alpine patch (**Rays `v0.6.1`**, Flyway `V10`)
 - [x] Block unpaid hosted checkout sessions of disabled merchants (**Rays `v0.6.2`**)
+- [x] Merchant signup, login, logout, and hashed sessions (**Rays `v0.7.0`**, Flyway `V11`; dashboard `HttpOnly; SameSite=Strict` cookie login without `PAYMENTS_ADMIN_TOKEN`)
 - [ ] Operator admin panel UI over merchants, reversals, and webhook deliveries
 - [ ] Contributor walkthrough covering all repos running together
 

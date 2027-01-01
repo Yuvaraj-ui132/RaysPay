@@ -4,13 +4,18 @@ import {
   createCheckoutSession,
   createPayment,
   endDemoSession,
+  getAuthSession,
   getDemoSession,
+  loginMerchant,
+  logoutMerchant,
   refundPayment,
+  signupMerchant,
   startDemoSession
 } from "./api.js";
 import logoDark from "./assets/rayspay-logo-dark.png";
 import logoLight from "./assets/rayspay-logo-light.png";
 import AnimatedNumber from "./components/AnimatedNumber.jsx";
+import AuthScreen from "./components/AuthScreen.jsx";
 import CheckoutModal from "./components/CheckoutModal.jsx";
 import DemoLanding from "./components/DemoLanding.jsx";
 import {
@@ -250,6 +255,12 @@ function formatCountdown(msRemaining) {
 export default function App() {
   const isDemoMode = useMemo(() => readDemoModeFromMeta(), []);
   const [theme, setTheme] = useState(readInitialTheme);
+  const [authChecked, setAuthChecked] = useState(isDemoMode);
+  const [authSession, setAuthSession] = useState(null);
+  const [signupEnabled, setSignupEnabled] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
   const [demoSession, setDemoSession] = useState(null);
   const [demoLimits, setDemoLimits] = useState({
     sessionTtlMinutes: 30,
@@ -311,6 +322,31 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    if (isDemoMode) return undefined;
+    let cancelled = false;
+    getAuthSession()
+      .then((info) => {
+        if (cancelled) return;
+        setSignupEnabled(Boolean(info?.signupEnabled));
+        if (info?.active) {
+          setAuthSession(info);
+        } else {
+          setAuthSession(null);
+        }
+        setAuthChecked(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthSession(null);
+          setAuthChecked(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemoMode]);
+
+  useEffect(() => {
     if (!isDemoMode) return undefined;
     let cancelled = false;
     getDemoSession()
@@ -356,6 +392,9 @@ export default function App() {
     if (isDemoMode && !demoSession?.active) {
       return undefined;
     }
+    if (!isDemoMode && !authSession?.active) {
+      return undefined;
+    }
     const source = new EventSource("/api/stream");
 
     source.onopen = () => {
@@ -374,6 +413,17 @@ export default function App() {
               resetVisitorData();
               setDemoSession(null);
               setDemoNotice("Your demo session expired. Start a new one anytime.");
+            }
+          })
+          .catch(() => {});
+      } else {
+        getAuthSession()
+          .then((info) => {
+            if (!info?.active) {
+              source.close();
+              resetVisitorData();
+              setAuthSession(null);
+              setAuthNotice("Your session ended. Please sign in again.");
             }
           })
           .catch(() => {});
@@ -468,7 +518,7 @@ export default function App() {
     return () => {
       source.close();
     };
-  }, [isDemoMode, demoSession?.active, demoSession?.merchantId]);
+  }, [isDemoMode, demoSession?.active, demoSession?.merchantId, authSession?.active, authSession?.merchantId]);
 
   const kpis = useMemo(() => computeKpis(payments), [payments]);
   const filteredPayments = useMemo(
@@ -488,7 +538,63 @@ export default function App() {
       setDemoNotice("Your demo session expired. Start a new one anytime.");
       return true;
     }
+    if (!isDemoMode && (err?.code === "AUTH_REQUIRED" || err?.status === 401)) {
+      resetVisitorData();
+      setAuthSession(null);
+      setAuthNotice("Your session ended. Please sign in again.");
+      return true;
+    }
     return false;
+  }
+
+  async function handleLogin(email, password) {
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthNotice("");
+    try {
+      const info = await loginMerchant(email, password);
+      resetVisitorData();
+      setAuthSession(info);
+      if (info?.webhookReady === false) {
+        setErrorMessage("Webhook registration will retry on next sign-in.");
+      }
+    } catch (err) {
+      setAuthError(err?.message || "Invalid email or password.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleSignup(businessName, email, password) {
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthNotice("");
+    try {
+      const info = await signupMerchant(businessName, email, password);
+      resetVisitorData();
+      setAuthSession(info);
+      if (info?.webhookReady === false) {
+        setErrorMessage("Webhook registration will retry on next sign-in.");
+      }
+    } catch (err) {
+      setAuthError(err?.message || "Could not create account.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    setAuthBusy(true);
+    try {
+      await logoutMerchant();
+    } catch {
+      // Clear client state regardless
+    } finally {
+      resetVisitorData();
+      setAuthSession(null);
+      setAuthNotice("You have signed out.");
+      setAuthBusy(false);
+    }
   }
 
   async function handleStartDemo() {
@@ -599,6 +705,25 @@ export default function App() {
     );
   }
 
+  if (!isDemoMode && !authChecked) {
+    return null;
+  }
+
+  if (!isDemoMode && !authSession?.active) {
+    return (
+      <AuthScreen
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+        signupEnabled={signupEnabled}
+        busy={authBusy}
+        errorMessage={authError}
+        noticeMessage={authNotice}
+        onLogin={handleLogin}
+        onSignup={handleSignup}
+      />
+    );
+  }
+
   const demoRemainingMs = demoSession?.expiresAt
     ? new Date(demoSession.expiresAt).getTime() - demoNow
     : 0;
@@ -702,6 +827,23 @@ export default function App() {
               onClick={handleEndDemo}
             >
               End session
+            </button>
+          </div>
+        ) : null}
+
+        {!isDemoMode && authSession?.active && authSession?.merchantId ? (
+          <div className="demo-bar" role="status">
+            <span className="demo-bar-item">
+              <strong>{authSession.displayName || authSession.name || "Merchant"}</strong>
+              {authSession.email ? <span className="muted-cell"> ({authSession.email})</span> : null}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost demo-end-btn"
+              disabled={authBusy}
+              onClick={handleLogout}
+            >
+              Log out
             </button>
           </div>
         ) : null}
