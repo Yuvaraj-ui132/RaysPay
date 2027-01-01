@@ -16,6 +16,32 @@ async function requestJson(url, options = {}) {
   return json;
 }
 
+export function getAuthSession() {
+  return requestJson("/api/auth/session");
+}
+
+export function signupMerchant(businessName, email, password) {
+  return requestJson("/api/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ businessName, email, password })
+  });
+}
+
+export function loginMerchant(email, password) {
+  return requestJson("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password })
+  });
+}
+
+export function logoutMerchant() {
+  return requestJson("/api/auth/logout", {
+    method: "POST"
+  });
+}
+
 export function getDemoSession() {
   return requestJson("/api/demo/session");
 }

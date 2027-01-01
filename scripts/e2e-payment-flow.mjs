@@ -67,7 +67,7 @@ async function httpJson(url, options = {}) {
   } catch {
     json = text;
   }
-  return { status: res.status, json };
+  return { status: res.status, json, headers: res.headers };
 }
 
 function psqlQuery(sql) {
@@ -526,13 +526,52 @@ async function main() {
   assert.equal(receiverDump.includes(rotatedSecret), false, "GET /events must not leak rotated secret");
   console.log("PASS: secret rotation + receiver restart verified; old secret rejected, GET /events clean");
 
-  // 11. Dashboard health + live SSE payment_status event after POST /api/payments
+  // 11. Dashboard health, auth cookie, CSRF/XFF protection, and live SSE payment_status + merchant-only balances
   const DASHBOARD_URL = `http://127.0.0.1:${env.DASHBOARD_PORT || 3001}`;
   const dashHealth = await httpJson(`${DASHBOARD_URL}/health`);
   assert.equal(dashHealth.status, 200, `dashboard /health expected 200 got ${dashHealth.status}`);
 
+  // Unauthenticated /api/stream must return 401
+  const unauthStream = await fetch(`${DASHBOARD_URL}/api/stream`);
+  assert.equal(unauthStream.status, 401, `unauthenticated /api/stream expected 401 got ${unauthStream.status}`);
+
+  // Cross-site POST rejected with 403
+  const csrfBlocked = await httpJson(`${DASHBOARD_URL}/api/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: "https://evil.example"
+    },
+    body: JSON.stringify({ email: "csrf@example.com", password: "wrong-password-123" })
+  });
+  assert.equal(csrfBlocked.status, 403, `cross-site POST expected 403 got ${csrfBlocked.status}`);
+
+  // Signup a merchant via dashboard /api/auth/signup (HttpOnly; SameSite=Strict cookie; no token in JSON)
+  const dashEmail = `e2e-${randomUUID()}@example.com`;
+  const dashSignup = await httpJson(`${DASHBOARD_URL}/api/auth/signup`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Forwarded-For": "203.0.113.99"
+    },
+    body: JSON.stringify({
+      businessName: "E2E Dashboard Merchant",
+      email: dashEmail,
+      password: "e2e-dashboard-password-123"
+    })
+  });
+  assert.equal(dashSignup.status, 201, `dashboard signup expected 201 got ${dashSignup.status}`);
+  assert.equal("sessionToken" in dashSignup.json, false, "sessionToken must never appear in browser JSON");
+  const dashSetCookie = dashSignup.headers.get("set-cookie") ?? "";
+  assert.ok(dashSetCookie.includes("HttpOnly"), "session cookie must be HttpOnly");
+  assert.ok(dashSetCookie.includes("SameSite=Strict"), "session cookie must be SameSite=Strict");
+  const dashCookie = dashSetCookie.split(";")[0];
+
   const sseController = new AbortController();
-  const sseRes = await fetch(`${DASHBOARD_URL}/api/stream`, { signal: sseController.signal });
+  const sseRes = await fetch(`${DASHBOARD_URL}/api/stream`, {
+    headers: { Cookie: dashCookie },
+    signal: sseController.signal
+  });
   assert.equal(sseRes.status, 200, `dashboard /api/stream expected 200 got ${sseRes.status}`);
 
   const decoder = new TextDecoder();
@@ -556,7 +595,7 @@ async function main() {
 
   const dashCreate = await httpJson(`${DASHBOARD_URL}/api/payments`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Cookie: dashCookie },
     body: JSON.stringify({ amountRupees: 42, scenario: "success" })
   });
   assert.equal(dashCreate.status, 201, `dashboard POST /api/payments expected 201 got ${dashCreate.status}`);
@@ -577,7 +616,16 @@ async function main() {
   assert.equal("feesPaise" in dashBal, false, "dashboard SSE balances must not expose feesPaise");
   assert.equal(dashBal.unavailable, false, "dashboard SSE balances should be available");
   assert.equal(typeof dashBal.merchantPaise, "number", "dashboard SSE balances missing merchantPaise");
-  console.log("PASS: dashboard healthy and /api/stream emitted payment_status and merchant-only balances");
+
+  // Logout revokes session cookie
+  const dashLogout = await httpJson(`${DASHBOARD_URL}/api/auth/logout`, {
+    method: "POST",
+    headers: { Cookie: dashCookie }
+  });
+  assert.equal(dashLogout.status, 200, `dashboard logout expected 200 got ${dashLogout.status}`);
+  const afterLogout = await fetch(`${DASHBOARD_URL}/api/stream`, { headers: { Cookie: dashCookie } });
+  assert.equal(afterLogout.status, 401, "revoked session cookie must be rejected with 401");
+  console.log("PASS: dashboard auth (Strict HttpOnly cookie, CSRF block, signup, SSE, logout) verified");
 }
 
 main().catch((err) => {

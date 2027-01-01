@@ -128,6 +128,7 @@ describe("dashboard config fail-closed rules", () => {
         PAYMENTS_BASE_URL: "http://payments:8080",
         RECEIVER_BASE_URL: "http://receiver:4001",
         DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
+        DEMO_MODE: "true",
         PAYMENTS_ADMIN_TOKEN: "change-me",
         RECEIVER_ADMIN_TOKEN: "receiver-admin-token-at-least-24-chars"
       })
@@ -137,19 +138,29 @@ describe("dashboard config fail-closed rules", () => {
         PAYMENTS_BASE_URL: "http://payments:8080",
         RECEIVER_BASE_URL: "http://receiver:4001",
         DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
-        PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN
+        DEMO_MODE: "true"
+      })
+    ).toThrow(/PAYMENTS_ADMIN_TOKEN/);
+    expect(() =>
+      loadConfig({
+        PAYMENTS_BASE_URL: "http://payments:8080",
+        RECEIVER_BASE_URL: "http://receiver:4001",
+        DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks"
       })
     ).toThrow(/RECEIVER_ADMIN_TOKEN/);
   });
 
-  it("loads without LEDGER_JWT_SECRET or LEDGER_BASE_URL and defaults pollIntervalMs to 3000 ms", () => {
+  it("loads without PAYMENTS_ADMIN_TOKEN when DEMO_MODE=false and defaults signupEnabled to false", () => {
     const cfg = loadConfig({
       PAYMENTS_BASE_URL: "http://payments:8080",
       RECEIVER_BASE_URL: "http://receiver:4001",
       DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
-      PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN,
       RECEIVER_ADMIN_TOKEN: "receiver-admin-token-at-least-24-chars"
     });
+    expect(cfg.demoMode).toBe(false);
+    expect(cfg.signupEnabled).toBe(false);
+    expect(cfg.cookieSecure).toBe(false);
+    expect(cfg.paymentsAdminToken).toBeNull();
     expect(cfg.pollIntervalMs).toBe(3000);
     expect(cfg.balanceRetryCooldownMs).toBe(15000);
     expect(cfg.allowedHosts).toEqual(["localhost", "127.0.0.1", "::1", "dashboard"]);
@@ -160,11 +171,24 @@ describe("dashboard config fail-closed rules", () => {
       PAYMENTS_BASE_URL: "http://payments:8080",
       RECEIVER_BASE_URL: "http://receiver:4001",
       DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
-      PAYMENTS_ADMIN_TOKEN: ADMIN_TOKEN,
       RECEIVER_ADMIN_TOKEN: "receiver-admin-token-at-least-24-chars",
+      PAYMENTS_AUTH_SIGNUP_ENABLED: "true",
+      DASHBOARD_COOKIE_SECURE: "true",
       DASHBOARD_ALLOWED_HOSTS: "localhost, 127.0.0.1, Dashboard.Internal"
     });
+    expect(custom.signupEnabled).toBe(true);
+    expect(custom.cookieSecure).toBe(true);
     expect(custom.allowedHosts).toEqual(["localhost", "127.0.0.1", "dashboard.internal"]);
+
+    expect(() =>
+      loadConfig({
+        PAYMENTS_BASE_URL: "http://payments:8080",
+        RECEIVER_BASE_URL: "http://receiver:4001",
+        DASHBOARD_WEBHOOK_URL: "http://receiver:4001/webhooks",
+        RECEIVER_ADMIN_TOKEN: "receiver-admin-token-at-least-24-chars",
+        DASHBOARD_COOKIE_SECURE: "yes"
+      })
+    ).toThrow(/DASHBOARD_COOKIE_SECURE/);
   });
 });
 

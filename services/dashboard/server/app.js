@@ -4,11 +4,21 @@ import path from "node:path";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
+import {
+  SESSION_COOKIE_NAME,
+  buildPaymentsHeaders,
+  createMerchantWebhookRegistrar,
+  formatStrictSessionCookie,
+  isCrossSiteRequest,
+  resolveClientIp
+} from "./auth.js";
 import { ALLOWED_SCENARIOS, DEFAULT_ALLOWED_HOSTS } from "./config.js";
 import {
   DEMO_COOKIE_NAME,
   createDemoSessionManager,
-  formatSessionCookie
+  formatSessionCookie,
+  hashSessionToken,
+  parseCookies
 } from "./demo.js";
 import { createDiffTracker } from "./diff.js";
 import { readMerchantBalance } from "./ledger.js";
@@ -163,6 +173,7 @@ export function createDashboardApp({
   app.disable("x-powered-by");
 
   const demoMode = Boolean(config.demoMode);
+  const cookieSecure = Boolean(config.cookieSecure);
   const maxRupees = demoMode ? (config.demoMaxAmountRupees ?? 1000) : MAX_RUPEES;
   const maxPaymentsPerSession = config.demoMaxPaymentsPerSession ?? 20;
   const sessionTtlMs = config.demoSessionTtlMs ?? 30 * 60 * 1000;
@@ -175,6 +186,16 @@ export function createDashboardApp({
   app.use((req, res, next) => {
     if (!isAllowedHost(req.headers.host, allowedHostSet)) {
       return sendError(res, 403, "INVALID_HOST", "Forbidden host header");
+    }
+    return next();
+  });
+
+  // Reject cross-site state-changing requests on /api/** (CSRF defense-in-depth alongside SameSite=Strict).
+  app.use("/api", (req, res, next) => {
+    if (req.method === "POST" || req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE") {
+      if (isCrossSiteRequest(req)) {
+        return sendError(res, 403, "CSRF_REJECTED", "Cross-site request rejected");
+      }
     }
     return next();
   });
@@ -199,11 +220,26 @@ export function createDashboardApp({
     })
   );
 
+  const rateLimitKey = (req) => resolveClientIp(req) || "unknown";
+  const rateLimitValidate = { xForwardedForHeader: false };
+
   const postLimiter = rateLimit({
     windowMs: 60_000,
     max: config.rateLimitPerMinute ?? 120,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: rateLimitKey,
+    validate: rateLimitValidate,
+    handler: (_req, res) => sendError(res, 429, "RATE_LIMIT_EXCEEDED", "Too many requests")
+  });
+
+  const authSessionLimiter = rateLimit({
+    windowMs: 60_000,
+    max: config.rateLimitPerMinute ?? 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: rateLimitKey,
+    validate: rateLimitValidate,
     handler: (_req, res) => sendError(res, 429, "RATE_LIMIT_EXCEEDED", "Too many requests")
   });
 
@@ -212,6 +248,8 @@ export function createDashboardApp({
     max: config.rateLimitPerMinute ?? 120,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: rateLimitKey,
+    validate: rateLimitValidate,
     handler: (_req, res) => sendError(res, 429, "RATE_LIMIT_EXCEEDED", "Too many requests")
   });
 
@@ -220,6 +258,8 @@ export function createDashboardApp({
     max: config.demoCreateSessionLimitPerIp ?? 5,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: rateLimitKey,
+    validate: rateLimitValidate,
     handler: (_req, res) =>
       sendError(res, 429, "RATE_LIMIT_EXCEEDED", "Too many demo sessions created from this IP; please try again later")
   });
@@ -238,6 +278,8 @@ export function createDashboardApp({
     let keepAliveTimer = null;
     let pollInFlight = false;
     let lastSeenBalanceSig = null;
+    let lastClientIp = state.clientIp ?? "";
+    let authInvalidated = false;
 
     function computeBalanceSignature(payments) {
       return payments
@@ -247,12 +289,13 @@ export function createDashboardApp({
         .join("|");
     }
 
-    async function refreshBalance() {
+    async function refreshBalance(clientIp = lastClientIp) {
       balanceLastAttemptAt = nowFn();
       try {
         const next = await readBalancesFn({
           paymentsBaseUrl: config.paymentsBaseUrl,
           apiKey: state.apiKey,
+          clientIp,
           timeoutMs: config.upstreamTimeoutMs ?? 5000,
           fetchFn
         });
@@ -263,7 +306,11 @@ export function createDashboardApp({
           unavailable: false
         };
         balanceNeedsRetry = false;
-      } catch {
+      } catch (err) {
+        if (String(err?.message ?? "").includes("HTTP 401")) {
+          authInvalidated = true;
+          throw err;
+        }
         balanceState = {
           merchantPaise: null,
           currency: "INR",
@@ -275,18 +322,27 @@ export function createDashboardApp({
       return balanceState;
     }
 
-    async function fetchSnapshot({ forceBalanceRefresh = false } = {}) {
+    async function fetchSnapshot({ forceBalanceRefresh = false, clientIp = lastClientIp } = {}) {
+      if (clientIp) {
+        lastClientIp = clientIp;
+      }
       const { merchantId, apiKey } = state;
       const timeout = () => AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000);
 
       const [paymentsRes, receiverRes] = await Promise.all([
         fetchFn(`${config.paymentsBaseUrl}/v1/payments?limit=100`, {
-          headers: { Authorization: `Bearer ${apiKey}` },
+          headers: buildPaymentsHeaders({ token: apiKey, clientIp: lastClientIp }),
           signal: timeout()
         }),
         fetchFn(`${config.receiverBaseUrl}/events`, { signal: timeout() })
       ]);
 
+      if (paymentsRes.status === 401) {
+        authInvalidated = true;
+        const err = new Error("payments upstream HTTP 401");
+        err.status = 401;
+        throw err;
+      }
       if (!paymentsRes.ok) {
         throw new Error(`payments upstream HTTP ${paymentsRes.status}`);
       }
@@ -300,8 +356,8 @@ export function createDashboardApp({
       const normalizedMerchantId = typeof merchantId === "string" ? merchantId.toLowerCase() : "";
       const webhooks = (receiverJson?.events ?? []).filter((e) => {
         const evMerchantId = e?.payload?.merchantId;
-        if (demoMode) {
-          // Strict isolation in demo mode: drop events missing or mismatching merchantId.
+        // Strict isolation in both demo mode and multi-merchant login mode.
+        if (demoMode || !merchantState) {
           return typeof evMerchantId === "string" && evMerchantId.toLowerCase() === normalizedMerchantId;
         }
         return !evMerchantId || evMerchantId === merchantId;
@@ -312,7 +368,7 @@ export function createDashboardApp({
       const retryDue = balanceNeedsRetry && (nowFn() - balanceLastAttemptAt >= balanceRetryCooldownMs);
 
       if (forceBalanceRefresh || balanceState === null || paymentChanged || retryDue) {
-        await refreshBalance();
+        await refreshBalance(lastClientIp);
       }
       lastSeenBalanceSig = balanceSig;
 
@@ -341,7 +397,14 @@ export function createDashboardApp({
         for (const item of changes) {
           broadcast(formatSseMessage(item.event, item.data));
         }
-      } catch {
+      } catch (err) {
+        if (err?.status === 401 || authInvalidated) {
+          if (state.onAuthInvalidated) {
+            state.onAuthInvalidated();
+          } else {
+            close();
+          }
+        }
         // Do not log upstream bodies or secrets
       } finally {
         pollInFlight = false;
@@ -389,6 +452,8 @@ export function createDashboardApp({
     return {
       merchantId: state.merchantId,
       apiKey: state.apiKey,
+      setClientIp: (ip) => { if (ip) lastClientIp = ip; },
+      getClientIp: () => lastClientIp,
       clients,
       fetchSnapshot,
       pollOnce,
@@ -398,11 +463,17 @@ export function createDashboardApp({
       getLastSnapshot: () => lastSnapshot,
       setLastSnapshot: (s) => { lastSnapshot = s; },
       getClientCount: () => clients.size,
-      hasActiveTimers: () => Boolean(pollTimer || keepAliveTimer)
+      hasActiveTimers: () => Boolean(pollTimer || keepAliveTimer),
+      isAuthInvalidated: () => authInvalidated
     };
   }
 
-  const defaultContext = demoMode ? null : createMerchantContext(merchantState);
+  // Legacy single-merchant context is only used when tests explicitly inject merchantState.
+  const defaultContext = !demoMode && merchantState ? createMerchantContext(merchantState) : null;
+  const authSessionsByHash = new Map();
+  const webhookRegistrar = !demoMode
+    ? createMerchantWebhookRegistrar({ config, fetchFn })
+    : null;
   const demoManager = demoMode
     ? createDemoSessionManager({
         config,
@@ -418,22 +489,109 @@ export function createDashboardApp({
     demoManager.startCleanupTimer();
   }
 
-  function resolveContext(req, res) {
-    if (!demoMode) {
-      return { context: defaultContext, session: null };
+  function evictAuthSessionByHash(tokenHash) {
+    const entry = authSessionsByHash.get(tokenHash);
+    if (!entry) return;
+    authSessionsByHash.delete(tokenHash);
+    entry.context.close();
+  }
+
+  function clearAuthCookie(res) {
+    res.setHeader(
+      "Set-Cookie",
+      formatStrictSessionCookie(SESSION_COOKIE_NAME, "", 0, { secure: cookieSecure })
+    );
+  }
+
+  function registerAuthSession(rawToken, profile, clientIp) {
+    const tokenHash = hashSessionToken(rawToken);
+    const existing = authSessionsByHash.get(tokenHash);
+    if (existing) {
+      existing.context.setClientIp(clientIp);
+      existing.profile = profile;
+      return existing;
     }
-    const session = demoManager.getActiveSessionFromCookieHeader(req.headers.cookie);
-    if (!session) {
-      sendError(res, 401, "DEMO_SESSION_REQUIRED", "Start a demo session to continue");
+    const context = createMerchantContext({
+      merchantId: profile.merchantId,
+      apiKey: rawToken,
+      clientIp,
+      onAuthInvalidated: () => evictAuthSessionByHash(tokenHash)
+    });
+    const entry = { tokenHash, rawToken, profile, context };
+    authSessionsByHash.set(tokenHash, entry);
+    return entry;
+  }
+
+  function handleUpstreamAuthFailure(res, session) {
+    if (session?.tokenHash) {
+      evictAuthSessionByHash(session.tokenHash);
+      clearAuthCookie(res);
+      return sendError(res, 401, "AUTH_REQUIRED", "Your session ended. Please sign in again.");
+    }
+    if (demoMode) {
+      return sendError(res, 401, "DEMO_SESSION_REQUIRED", "Start a demo session to continue");
+    }
+    return sendError(res, 401, "AUTH_REQUIRED", "Please sign in to continue");
+  }
+
+  async function resolveContext(req, res) {
+    if (demoMode) {
+      const session = demoManager.getActiveSessionFromCookieHeader(req.headers.cookie);
+      if (!session) {
+        sendError(res, 401, "DEMO_SESSION_REQUIRED", "Start a demo session to continue");
+        return null;
+      }
+      return { context: session.context, session, clientIp: resolveClientIp(req), isAuthSession: false };
+    }
+
+    if (defaultContext) {
+      return { context: defaultContext, session: null, clientIp: resolveClientIp(req), isAuthSession: false };
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const rawToken = cookies[SESSION_COOKIE_NAME];
+    if (!rawToken || rawToken.length < 16 || rawToken.length > 256) {
+      sendError(res, 401, "AUTH_REQUIRED", "Please sign in to continue");
       return null;
     }
-    return { context: session.context, session };
+
+    const clientIp = resolveClientIp(req);
+    const tokenHash = hashSessionToken(rawToken);
+    let entry = authSessionsByHash.get(tokenHash);
+    if (entry && !entry.context.isAuthInvalidated()) {
+      entry.context.setClientIp(clientIp);
+      return { context: entry.context, session: entry, clientIp, isAuthSession: true };
+    }
+
+    // Hydrate from Rays (e.g. after dashboard restart) or verify session is still valid.
+    try {
+      const meRes = await fetchFn(`${config.paymentsBaseUrl}/v1/auth/me`, {
+        headers: buildPaymentsHeaders({ token: rawToken, clientIp }),
+        signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
+      });
+      if (meRes.status !== 200) {
+        evictAuthSessionByHash(tokenHash);
+        clearAuthCookie(res);
+        sendError(res, 401, "AUTH_REQUIRED", "Your session ended. Please sign in again.");
+        return null;
+      }
+      const me = await meRes.json();
+      entry = registerAuthSession(rawToken, me, clientIp);
+      return { context: entry.context, session: entry, clientIp, isAuthSession: true };
+    } catch {
+      sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
+      return null;
+    }
   }
 
   function close() {
     if (defaultContext) {
       defaultContext.close();
     }
+    for (const entry of authSessionsByHash.values()) {
+      entry.context.close();
+    }
+    authSessionsByHash.clear();
     if (demoManager) {
       demoManager.closeAll();
     }
@@ -441,6 +599,237 @@ export function createDashboardApp({
 
   app.get("/health", (_req, res) => {
     res.status(200).json({ status: "UP", service: "rayspay-dashboard", demoMode });
+  });
+
+  app.get("/api/auth/session", authSessionLimiter, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (demoMode) {
+      return res.status(200).json({ demoMode: true, active: false, signupEnabled: false });
+    }
+    if (defaultContext) {
+      return res.status(200).json({ demoMode: false, active: true, signupEnabled: Boolean(config.signupEnabled) });
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const rawToken = cookies[SESSION_COOKIE_NAME];
+    if (!rawToken || rawToken.length < 16 || rawToken.length > 256) {
+      return res.status(200).json({
+        demoMode: false,
+        active: false,
+        signupEnabled: Boolean(config.signupEnabled)
+      });
+    }
+    const clientIp = resolveClientIp(req);
+    const tokenHash = hashSessionToken(rawToken);
+    try {
+      const meRes = await fetchFn(`${config.paymentsBaseUrl}/v1/auth/me`, {
+        headers: buildPaymentsHeaders({ token: rawToken, clientIp }),
+        signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
+      });
+      if (meRes.status !== 200) {
+        evictAuthSessionByHash(tokenHash);
+        clearAuthCookie(res);
+        return res.status(200).json({
+          demoMode: false,
+          active: false,
+          signupEnabled: Boolean(config.signupEnabled)
+        });
+      }
+      const me = await meRes.json();
+      registerAuthSession(rawToken, me, clientIp);
+      return res.status(200).json({
+        demoMode: false,
+        active: true,
+        signupEnabled: Boolean(config.signupEnabled),
+        merchantId: me.merchantId,
+        name: me.name,
+        displayName: me.displayName ?? me.name,
+        email: me.email ?? null,
+        expiresAt: me.expiresAt ?? null
+      });
+    } catch {
+      return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
+    }
+  });
+
+  app.post("/api/auth/signup", postLimiter, express.json({ limit: "8kb" }), async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (demoMode) {
+      return sendError(res, 404, "NOT_FOUND", "Signup is unavailable in demo mode");
+    }
+    if (!config.signupEnabled) {
+      return sendError(res, 403, "SIGNUP_DISABLED", "Public merchant signup is disabled");
+    }
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return sendError(res, 400, "INVALID_REQUEST", "Request body must be a JSON object");
+    }
+    const clientIp = resolveClientIp(req);
+    try {
+      const upstream = await fetchFn(`${config.paymentsBaseUrl}/v1/auth/signup`, {
+        method: "POST",
+        headers: buildPaymentsHeaders({
+          clientIp,
+          extra: { "Content-Type": "application/json" }
+        }),
+        body: JSON.stringify({
+          businessName: req.body.businessName,
+          email: req.body.email,
+          password: req.body.password
+        }),
+        signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
+      });
+      const json = await upstream.json().catch(() => null);
+      if (upstream.status === 429) {
+        return forwardRateLimit(upstream, res);
+      }
+      if (upstream.status !== 201) {
+        return sendError(
+          res,
+          upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502,
+          json?.code ?? "UPSTREAM_ERROR",
+          json?.message ?? "Could not create account"
+        );
+      }
+      const rawToken = json?.sessionToken;
+      if (typeof rawToken !== "string" || !json?.merchantId) {
+        return sendError(res, 502, "UPSTREAM_ERROR", "Invalid signup response");
+      }
+      let webhookReady = false;
+      try {
+        await webhookRegistrar.ensureRegistered({
+          merchantId: json.merchantId,
+          sessionToken: rawToken,
+          clientIp
+        });
+        webhookReady = true;
+      } catch {
+        webhookReady = false;
+      }
+      registerAuthSession(rawToken, {
+        merchantId: json.merchantId,
+        name: json.businessName,
+        displayName: json.businessName,
+        email: json.email,
+        expiresAt: json.expiresAt ?? null
+      }, clientIp);
+      res.setHeader(
+        "Set-Cookie",
+        formatStrictSessionCookie(SESSION_COOKIE_NAME, rawToken, config.sessionCookieMaxAgeSeconds ?? 86_400, {
+          secure: cookieSecure
+        })
+      );
+      return res.status(201).json({
+        active: true,
+        merchantId: json.merchantId,
+        name: json.businessName,
+        displayName: json.businessName,
+        email: json.email,
+        expiresAt: json.expiresAt ?? null,
+        webhookReady
+      });
+    } catch {
+      return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
+    }
+  });
+
+  app.post("/api/auth/login", postLimiter, express.json({ limit: "8kb" }), async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (demoMode) {
+      return sendError(res, 404, "NOT_FOUND", "Login is unavailable in demo mode");
+    }
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return sendError(res, 400, "INVALID_REQUEST", "Request body must be a JSON object");
+    }
+    const clientIp = resolveClientIp(req);
+    try {
+      const upstream = await fetchFn(`${config.paymentsBaseUrl}/v1/auth/login`, {
+        method: "POST",
+        headers: buildPaymentsHeaders({
+          clientIp,
+          extra: { "Content-Type": "application/json" }
+        }),
+        body: JSON.stringify({
+          email: req.body.email,
+          password: req.body.password
+        }),
+        signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
+      });
+      const json = await upstream.json().catch(() => null);
+      if (upstream.status === 429) {
+        return forwardRateLimit(upstream, res);
+      }
+      if (upstream.status !== 200) {
+        return sendError(
+          res,
+          upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502,
+          json?.code ?? "UPSTREAM_ERROR",
+          json?.message ?? "Invalid email or password"
+        );
+      }
+      const rawToken = json?.sessionToken;
+      if (typeof rawToken !== "string" || !json?.merchantId) {
+        return sendError(res, 502, "UPSTREAM_ERROR", "Invalid login response");
+      }
+      let webhookReady = false;
+      try {
+        await webhookRegistrar.ensureRegistered({
+          merchantId: json.merchantId,
+          sessionToken: rawToken,
+          clientIp
+        });
+        webhookReady = true;
+      } catch {
+        webhookReady = false;
+      }
+      registerAuthSession(rawToken, {
+        merchantId: json.merchantId,
+        name: json.businessName,
+        displayName: json.businessName,
+        email: json.email,
+        expiresAt: json.expiresAt ?? null
+      }, clientIp);
+      res.setHeader(
+        "Set-Cookie",
+        formatStrictSessionCookie(SESSION_COOKIE_NAME, rawToken, config.sessionCookieMaxAgeSeconds ?? 86_400, {
+          secure: cookieSecure
+        })
+      );
+      return res.status(200).json({
+        active: true,
+        merchantId: json.merchantId,
+        name: json.businessName,
+        displayName: json.businessName,
+        email: json.email,
+        expiresAt: json.expiresAt ?? null,
+        webhookReady
+      });
+    } catch {
+      return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
+    }
+  });
+
+  app.post("/api/auth/logout", postLimiter, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (demoMode) {
+      return sendError(res, 404, "NOT_FOUND", "Logout is unavailable in demo mode");
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const rawToken = cookies[SESSION_COOKIE_NAME];
+    const clientIp = resolveClientIp(req);
+    if (rawToken) {
+      const tokenHash = hashSessionToken(rawToken);
+      evictAuthSessionByHash(tokenHash);
+      try {
+        await fetchFn(`${config.paymentsBaseUrl}/v1/auth/logout`, {
+          method: "POST",
+          headers: buildPaymentsHeaders({ token: rawToken, clientIp }),
+          signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
+        });
+      } catch {
+        // Still clear local session and cookie
+      }
+    }
+    clearAuthCookie(res);
+    return res.status(200).json({ ok: true });
   });
 
   app.get("/api/demo/session", (req, res) => {
@@ -480,7 +869,7 @@ export function createDashboardApp({
     try {
       const { rawToken, session } = await demoManager.createSession();
       const maxAgeSec = Math.max(1, Math.floor(sessionTtlMs / 1000));
-      res.setHeader("Set-Cookie", formatSessionCookie(DEMO_COOKIE_NAME, rawToken, maxAgeSec));
+      res.setHeader("Set-Cookie", formatSessionCookie(DEMO_COOKIE_NAME, rawToken, maxAgeSec, { secure: cookieSecure }));
       res.setHeader("Cache-Control", "no-store");
       return res.status(201).json(demoManager.serializeSession(session));
     } catch (err) {
@@ -496,22 +885,22 @@ export function createDashboardApp({
       return sendError(res, 404, "NOT_FOUND", "Demo sessions are disabled");
     }
     await demoManager.endSessionFromCookieHeader(req.headers.cookie).catch(() => false);
-    res.setHeader("Set-Cookie", formatSessionCookie(DEMO_COOKIE_NAME, "", 0));
+    res.setHeader("Set-Cookie", formatSessionCookie(DEMO_COOKIE_NAME, "", 0, { secure: cookieSecure }));
     res.setHeader("Cache-Control", "no-store");
     return res.status(200).json({ ok: true });
   });
 
   app.post("/api/payments", postLimiter, express.json({ limit: "16kb" }), async (req, res) => {
-    const resolved = resolveContext(req, res);
+    const resolved = await resolveContext(req, res);
     if (!resolved) return;
-    const { context, session } = resolved;
+    const { context, session, clientIp, isAuthSession } = resolved;
 
     const validation = validateCreatePaymentBody(req.body, maxRupees);
     if (!validation.ok) {
       return sendError(res, 400, "INVALID_REQUEST", validation.message);
     }
 
-    if (session) {
+    if (demoMode && session) {
       if (session.paymentCount >= maxPaymentsPerSession) {
         return sendError(
           res,
@@ -527,11 +916,14 @@ export function createDashboardApp({
     try {
       const createRes = await fetchFn(`${config.paymentsBaseUrl}/v1/payments`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${context.apiKey}`,
-          "Idempotency-Key": randomUUID()
-        },
+        headers: buildPaymentsHeaders({
+          token: context.apiKey,
+          clientIp,
+          extra: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": randomUUID()
+          }
+        }),
         body: JSON.stringify({
           amountPaise: validation.amountPaise,
           currency: "INR"
@@ -539,12 +931,15 @@ export function createDashboardApp({
         signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
       });
 
+      if (createRes.status === 401 && isAuthSession) {
+        return handleUpstreamAuthFailure(res, session);
+      }
       if (createRes.status === 429) {
-        if (session) session.paymentCount = Math.max(0, session.paymentCount - 1);
+        if (demoMode && session) session.paymentCount = Math.max(0, session.paymentCount - 1);
         return forwardRateLimit(createRes, res);
       }
       if (createRes.status !== 201) {
-        if (session) session.paymentCount = Math.max(0, session.paymentCount - 1);
+        if (demoMode && session) session.paymentCount = Math.max(0, session.paymentCount - 1);
         return sendError(res, 502, "UPSTREAM_ERROR", "Could not create payment");
       }
       const created = sanitizePayment(await createRes.json());
@@ -552,15 +947,21 @@ export function createDashboardApp({
 
       const confirmRes = await fetchFn(`${config.paymentsBaseUrl}/v1/payments/${created.id}/confirm`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${context.apiKey}`,
-          "Idempotency-Key": randomUUID()
-        },
+        headers: buildPaymentsHeaders({
+          token: context.apiKey,
+          clientIp,
+          extra: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": randomUUID()
+          }
+        }),
         body: JSON.stringify({ testScenario: validation.scenario }),
         signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
       });
 
+      if (confirmRes.status === 401 && isAuthSession) {
+        return handleUpstreamAuthFailure(res, session);
+      }
       if (confirmRes.status === 429) {
         return forwardRateLimit(confirmRes, res);
       }
@@ -571,10 +972,10 @@ export function createDashboardApp({
       return res.status(201).json({
         ...created,
         scenario: validation.scenario,
-        ...(session ? { paymentCount: session.paymentCount, maxPayments: maxPaymentsPerSession } : {})
+        ...(demoMode && session ? { paymentCount: session.paymentCount, maxPayments: maxPaymentsPerSession } : {})
       });
     } catch {
-      if (session && !createdPaymentId) {
+      if (demoMode && session && !createdPaymentId) {
         session.paymentCount = Math.max(0, session.paymentCount - 1);
       }
       return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
@@ -582,16 +983,16 @@ export function createDashboardApp({
   });
 
   app.post("/api/checkout/sessions", postLimiter, express.json({ limit: "16kb" }), async (req, res) => {
-    const resolved = resolveContext(req, res);
+    const resolved = await resolveContext(req, res);
     if (!resolved) return;
-    const { context, session } = resolved;
+    const { context, session, clientIp, isAuthSession } = resolved;
 
     const validation = validateCreateCheckoutBody(req.body, maxRupees);
     if (!validation.ok) {
       return sendError(res, 400, "INVALID_REQUEST", validation.message);
     }
 
-    if (session) {
+    if (demoMode && session) {
       if (session.paymentCount >= maxPaymentsPerSession) {
         return sendError(
           res,
@@ -606,11 +1007,14 @@ export function createDashboardApp({
     try {
       const upstream = await fetchFn(`${config.paymentsBaseUrl}/v1/checkout/sessions`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${context.apiKey}`,
-          "Idempotency-Key": randomUUID()
-        },
+        headers: buildPaymentsHeaders({
+          token: context.apiKey,
+          clientIp,
+          extra: {
+            "Content-Type": "application/json",
+            "Idempotency-Key": randomUUID()
+          }
+        }),
         body: JSON.stringify({
           amount: validation.amountPaise,
           currency: "INR",
@@ -619,18 +1023,21 @@ export function createDashboardApp({
         signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
       });
 
+      if (upstream.status === 401 && isAuthSession) {
+        return handleUpstreamAuthFailure(res, session);
+      }
       if (upstream.status === 429) {
-        if (session) session.paymentCount = Math.max(0, session.paymentCount - 1);
+        if (demoMode && session) session.paymentCount = Math.max(0, session.paymentCount - 1);
         return forwardRateLimit(upstream, res);
       }
       if (upstream.status !== 201) {
-        if (session) session.paymentCount = Math.max(0, session.paymentCount - 1);
+        if (demoMode && session) session.paymentCount = Math.max(0, session.paymentCount - 1);
         return sendError(res, 502, "UPSTREAM_ERROR", "Could not create checkout session");
       }
 
       const json = await upstream.json();
       if (!isSafeHttpUrl(json?.url)) {
-        if (session) session.paymentCount = Math.max(0, session.paymentCount - 1);
+        if (demoMode && session) session.paymentCount = Math.max(0, session.paymentCount - 1);
         return sendError(res, 502, "UPSTREAM_ERROR", "Invalid checkout URL returned");
       }
 
@@ -640,18 +1047,18 @@ export function createDashboardApp({
         expiresAt: json.expiresAt ?? null,
         amountPaise: validation.amountPaise,
         feePayer: validation.feePayer,
-        ...(session ? { paymentCount: session.paymentCount, maxPayments: maxPaymentsPerSession } : {})
+        ...(demoMode && session ? { paymentCount: session.paymentCount, maxPayments: maxPaymentsPerSession } : {})
       });
     } catch {
-      if (session) session.paymentCount = Math.max(0, session.paymentCount - 1);
+      if (demoMode && session) session.paymentCount = Math.max(0, session.paymentCount - 1);
       return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
     }
   });
 
   app.post("/api/payments/:id/capture", postLimiter, async (req, res) => {
-    const resolved = resolveContext(req, res);
+    const resolved = await resolveContext(req, res);
     if (!resolved) return;
-    const { context } = resolved;
+    const { context, session, clientIp, isAuthSession } = resolved;
 
     const { id } = req.params;
     if (!isValidUuid(id)) {
@@ -661,13 +1068,17 @@ export function createDashboardApp({
     try {
       const upstream = await fetchFn(`${config.paymentsBaseUrl}/v1/payments/${id}/capture`, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${context.apiKey}`,
-          "Idempotency-Key": randomUUID()
-        },
+        headers: buildPaymentsHeaders({
+          token: context.apiKey,
+          clientIp,
+          extra: { "Idempotency-Key": randomUUID() }
+        }),
         signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
       });
 
+      if (upstream.status === 401 && isAuthSession) {
+        return handleUpstreamAuthFailure(res, session);
+      }
       if (upstream.status === 429) {
         return forwardRateLimit(upstream, res);
       }
@@ -698,9 +1109,9 @@ export function createDashboardApp({
   });
 
   app.post("/api/payments/:id/refund", postLimiter, async (req, res) => {
-    const resolved = resolveContext(req, res);
+    const resolved = await resolveContext(req, res);
     if (!resolved) return;
-    const { context } = resolved;
+    const { context, session, clientIp, isAuthSession } = resolved;
 
     const { id } = req.params;
     if (!isValidUuid(id)) {
@@ -710,13 +1121,17 @@ export function createDashboardApp({
     try {
       const upstream = await fetchFn(`${config.paymentsBaseUrl}/v1/payments/${id}/refunds`, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${context.apiKey}`,
-          "Idempotency-Key": randomUUID()
-        },
+        headers: buildPaymentsHeaders({
+          token: context.apiKey,
+          clientIp,
+          extra: { "Idempotency-Key": randomUUID() }
+        }),
         signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
       });
 
+      if (upstream.status === 401 && isAuthSession) {
+        return handleUpstreamAuthFailure(res, session);
+      }
       if (upstream.status === 429) {
         return forwardRateLimit(upstream, res);
       }
@@ -745,16 +1160,30 @@ export function createDashboardApp({
   });
 
   app.get("/api/stream", sseLimiter, async (req, res) => {
-    const resolved = resolveContext(req, res);
+    const resolved = await resolveContext(req, res);
     if (!resolved) return;
-    const { context } = resolved;
+    const { context, session, clientIp, isAuthSession } = resolved;
 
     const maxClients = config.maxSseClients ?? 20;
-    const totalClients = demoMode
-      ? context.getClientCount()
-      : context.getClientCount();
+    const totalClients = context.getClientCount();
     if (totalClients >= maxClients) {
       return sendError(res, 429, "TOO_MANY_CLIENTS", "Too many active stream connections");
+    }
+
+    // For normal-mode auth sessions, verify with Rays before flushing SSE headers
+    // so expired, revoked, or disabled sessions return a clean 401 and clear the cookie.
+    if (isAuthSession) {
+      try {
+        const meRes = await fetchFn(`${config.paymentsBaseUrl}/v1/auth/me`, {
+          headers: buildPaymentsHeaders({ token: context.apiKey, clientIp }),
+          signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
+        });
+        if (meRes.status !== 200) {
+          return handleUpstreamAuthFailure(res, session);
+        }
+      } catch {
+        return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
+      }
     }
 
     res.setHeader("Content-Type", "text/event-stream");
@@ -776,9 +1205,14 @@ export function createDashboardApp({
     // so already-connected clients never miss a diff on the next poll cycle.
     let initialSnapshot = context.getLastSnapshot();
     try {
-      initialSnapshot = await context.fetchSnapshot();
+      initialSnapshot = await context.fetchSnapshot({ clientIp });
       context.setLastSnapshot(initialSnapshot);
-    } catch {
+    } catch (err) {
+      if (isAuthSession && (err?.status === 401 || context.isAuthInvalidated())) {
+        cleanup();
+        session?.tokenHash && evictAuthSessionByHash(session.tokenHash);
+        return;
+      }
       // Fall back to last cached snapshot
     }
 

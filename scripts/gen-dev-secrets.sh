@@ -114,6 +114,9 @@ PAYMENTS_DB_USER=rayspay_payments
 PAYMENTS_DB_PASSWORD=${payments_db_password}
 PAYMENTS_ADMIN_TOKEN=${payments_admin_token}
 PAYMENTS_PROCESSOR_SECRET=${payments_processor_secret}
+PAYMENTS_AUTH_SIGNUP_ENABLED=true
+# Safe only while port 8080 stays private (bound to 127.0.0.1 / internal network).
+PAYMENTS_TRUST_PROXY_HOPS=1
 LEDGER_JWT_ISSUER=ledgerguard
 
 SIMULATOR_SHARED_SECRET=${simulator_shared_secret}

@@ -88,9 +88,12 @@ export function loadConfig(env = process.env) {
   const paymentsBaseUrl = requireUrl(env, "PAYMENTS_BASE_URL");
   const receiverBaseUrl = requireUrl(env, "RECEIVER_BASE_URL");
   const webhookTargetUrl = requireUrl(env, "DASHBOARD_WEBHOOK_URL");
-  const paymentsAdminToken = requireSecret(env, "PAYMENTS_ADMIN_TOKEN", 24);
-  const receiverAdminToken = requireSecret(env, "RECEIVER_ADMIN_TOKEN", 24);
   const demoMode = parseBoolean(env, "DEMO_MODE", false);
+  const signupEnabled = parseBoolean(env, "PAYMENTS_AUTH_SIGNUP_ENABLED", false);
+  const cookieSecure = parseBoolean(env, "DASHBOARD_COOKIE_SECURE", false);
+  // PAYMENTS_ADMIN_TOKEN is ONLY required (and retained) when DEMO_MODE=true.
+  const paymentsAdminToken = demoMode ? requireSecret(env, "PAYMENTS_ADMIN_TOKEN", 24) : null;
+  const receiverAdminToken = requireSecret(env, "RECEIVER_ADMIN_TOKEN", 24);
   const demoMaxAmountRupees = parsePositiveInt(env, "DEMO_MAX_AMOUNT_RUPEES", 1000);
   if (demoMaxAmountRupees > 100_000) {
     throw new Error("Invalid value for DEMO_MAX_AMOUNT_RUPEES (must be <= 100000)");
@@ -103,6 +106,9 @@ export function loadConfig(env = process.env) {
     webhookTargetUrl,
     paymentsAdminToken,
     receiverAdminToken,
+    signupEnabled,
+    cookieSecure,
+    sessionCookieMaxAgeSeconds: parsePositiveInt(env, "DASHBOARD_SESSION_TTL_SECONDS", 24 * 60 * 60),
     pollIntervalMs: parsePositiveInt(env, "DASHBOARD_POLL_INTERVAL_MS", 3000),
     balanceRetryCooldownMs: parsePositiveInt(env, "DASHBOARD_BALANCE_RETRY_COOLDOWN_MS", 15000),
     keepAliveMs: parsePositiveInt(env, "DASHBOARD_SSE_KEEPALIVE_MS", 15000),

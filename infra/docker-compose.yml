@@ -6,9 +6,9 @@ name: rayspay
 x-images:
   postgres: &postgres_image pgvector/pgvector:0.8.7-pg16
   ledger: &ledger_image ghcr.io/yuvaraj-ui132/ledgerguard:v1.0.2
-  rays-payments: &rays_payments_image ghcr.io/yuvaraj-ui132/rays-payments:v0.6.2
-  rays-simulator: &rays_simulator_image ghcr.io/yuvaraj-ui132/rays-simulator:v0.6.2
-  rays-checkout: &rays_checkout_image ghcr.io/yuvaraj-ui132/rays-checkout:v0.6.2
+  rays-payments: &rays_payments_image ghcr.io/yuvaraj-ui132/rays-payments:v0.7.0
+  rays-simulator: &rays_simulator_image ghcr.io/yuvaraj-ui132/rays-simulator:v0.7.0
+  rays-checkout: &rays_checkout_image ghcr.io/yuvaraj-ui132/rays-checkout:v0.7.0
   hookmend: &hookmend_image ghcr.io/yuvaraj-ui132/hookmend:v2.1.2
   mongo: &mongo_image mongo:7.0.50
   redis: &redis_image redis:7.4.12-alpine
@@ -260,6 +260,11 @@ services:
       OUTBOX_RELAY_ENABLED: "true"
       # LOCAL DEMO STACK ONLY — NEVER allow insecure http:// webhooks on a public deployment.
       PAYMENTS_ALLOW_INSECURE_WEBHOOKS: "true"
+      # Trust 1 proxy hop (dashboard overwrites X-Forwarded-For with direct client socket IP).
+      # SAFE ONLY WHILE PORT 8080 STAYS PRIVATE (bound to 127.0.0.1 / internal network).
+      PAYMENTS_TRUST_PROXY_HOPS: ${PAYMENTS_TRUST_PROXY_HOPS:-1}
+      # Public merchant signup is OFF by default.
+      PAYMENTS_AUTH_SIGNUP_ENABLED: ${PAYMENTS_AUTH_SIGNUP_ENABLED:-false}
       OUTBOX_RELAY_INTERVAL_MS: ${OUTBOX_RELAY_INTERVAL_MS:-500}
       OUTBOX_RELAY_BACKOFF_BASE_MS: ${OUTBOX_RELAY_BACKOFF_BASE_MS:-500}
       OUTBOX_RELAY_BACKOFF_MAX_MS: ${OUTBOX_RELAY_BACKOFF_MAX_MS:-30000}
@@ -311,8 +316,10 @@ services:
       PAYMENTS_BASE_URL: http://payments:8080
       RECEIVER_BASE_URL: http://merchant-receiver:4001
       DASHBOARD_WEBHOOK_URL: http://merchant-receiver:4001/webhooks
-      PAYMENTS_ADMIN_TOKEN: ${PAYMENTS_ADMIN_TOKEN}
       RECEIVER_ADMIN_TOKEN: ${RECEIVER_ADMIN_TOKEN}
+      PAYMENTS_AUTH_SIGNUP_ENABLED: ${PAYMENTS_AUTH_SIGNUP_ENABLED:-false}
+      # HTTPS deployments MUST set DASHBOARD_COOKIE_SECURE=true so login and demo cookies include Secure.
+      DASHBOARD_COOKIE_SECURE: ${DASHBOARD_COOKIE_SECURE:-false}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

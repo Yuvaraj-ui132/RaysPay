@@ -1,6 +1,6 @@
 # Merchant Webhooks (`hookmend v2.1.2`)
 
-> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.6.2` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
+> **TEST MODE ONLY — FAKE MONEY.** In this platform stack, `rays-payments:v0.7.0` runs with `OUTBOX_RELAY_ENABLED=true` and delivers events through `ghcr.io/yuvaraj-ui132/hookmend:v2.1.2` (single-container API + BullMQ worker, MongoDB 7 `rs0`, Redis 7) to the demo `services/merchant-receiver`.
 
 See [docs/WEBHOOKS.md in Rays](https://github.com/Yuvaraj-ui132/Rays/blob/main/docs/WEBHOOKS.md) for the gateway-side webhook contract as well.
 
@@ -114,6 +114,6 @@ boolean verify(String secret, String tsMs, String eventId, byte[] rawBody, Strin
 ## 5. Sandbox Limits (v1)
 
 > **WARNING — LOCAL DEMO ONLY.**
-> - **Per-merchant outgoing signing secrets (required):** `rays-payments:v0.6.2` requests `generateOutgoingSecret: true` on every new Hookmend source. Hookmend encrypts each secret with AES-256-GCM using `OUTGOING_SECRETS_KEY` (32 bytes, base64). **Losing or changing `OUTGOING_SECRETS_KEY` breaks decryption of secrets already stored in MongoDB** and requires clearing the Hookmend MongoDB volume (`down -v`) or re-encrypting offline. `services/merchant-receiver` verifies only each merchant's registered secret with no fallback to `OUTGOING_SIGNING_SECRET`.
+> - **Per-merchant outgoing signing secrets (required):** `rays-payments:v0.7.0` requests `generateOutgoingSecret: true` on every new Hookmend source. Hookmend encrypts each secret with AES-256-GCM using `OUTGOING_SECRETS_KEY` (32 bytes, base64). **Losing or changing `OUTGOING_SECRETS_KEY` breaks decryption of secrets already stored in MongoDB** and requires clearing the Hookmend MongoDB volume (`down -v`) or re-encrypting offline. `services/merchant-receiver` verifies only each merchant's registered secret with no fallback to `OUTGOING_SIGNING_SECRET`.
 > - **One shared ingest secret env var:** All merchant sources created by Rays share `RAYSPAY_INGEST_SECRET`.
 > - **`ALLOW_PRIVATE_DOWNSTREAM=true` and `PAYMENTS_ALLOW_INSECURE_WEBHOOKS=true`** are enabled **only** in the local Docker Compose demo stack so hookmend can deliver to `http://merchant-receiver:4001`. **Never enable either setting on a public deployment.**
