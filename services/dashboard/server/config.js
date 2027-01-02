@@ -120,6 +120,7 @@ export function loadConfig(env = process.env) {
     demoSessionTtlMs: parsePositiveInt(env, "DEMO_SESSION_TTL_MS", 30 * 60 * 1000),
     demoMaxActiveSessions: parsePositiveInt(env, "DEMO_MAX_ACTIVE_SESSIONS", 20),
     demoMaxPaymentsPerSession: parsePositiveInt(env, "DEMO_MAX_PAYMENTS_PER_SESSION", 20),
+    demoMaxPaymentLinksPerSession: parsePositiveInt(env, "DEMO_MAX_PAYMENT_LINKS_PER_SESSION", 10),
     demoMaxAmountRupees,
     demoCreateSessionLimitPerIp: parsePositiveInt(env, "DEMO_CREATE_SESSION_LIMIT_PER_IP", 5),
     demoCreateSessionWindowMs: parsePositiveInt(env, "DEMO_CREATE_SESSION_WINDOW_MS", 15 * 60 * 1000),

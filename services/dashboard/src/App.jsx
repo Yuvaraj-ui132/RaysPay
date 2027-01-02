@@ -22,6 +22,7 @@ import {
   IconCheck,
   IconCopy,
   IconLedger,
+  IconLink,
   IconMoon,
   IconOverview,
   IconPayments,
@@ -32,6 +33,7 @@ import {
 } from "./components/Icons.jsx";
 import NewPaymentModal from "./components/NewPaymentModal.jsx";
 import PaymentDrawer from "./components/PaymentDrawer.jsx";
+import PaymentLinksView from "./components/PaymentLinksView.jsx";
 import {
   PAYMENT_STATUSES,
   canCapturePayment,
@@ -233,6 +235,7 @@ function WebhooksFeed({ webhooks }) {
 const NAV_ITEMS = [
   { id: "overview", label: "Overview", icon: IconOverview },
   { id: "payments", label: "Payments", icon: IconPayments },
+  { id: "payment-links", label: "Links", icon: IconLink },
   { id: "webhooks", label: "Webhooks", icon: IconWebhooks },
   { id: "ledger", label: "Ledger", icon: IconLedger }
 ];
@@ -265,6 +268,7 @@ export default function App() {
   const [demoLimits, setDemoLimits] = useState({
     sessionTtlMinutes: 30,
     maxPayments: 20,
+    maxPaymentLinks: 10,
     maxAmountRupees: 1000
   });
   const [demoBusy, setDemoBusy] = useState(false);
@@ -981,6 +985,29 @@ export default function App() {
                 onRefund={handleRefund}
               />
             </section>
+          ) : null}
+
+          {activeView === "payment-links" ? (
+            <PaymentLinksView
+              isDemoMode={isDemoMode}
+              maxAmountRupees={maxAmountRupees}
+              maxPaymentLinks={demoSession?.maxPaymentLinks ?? demoLimits.maxPaymentLinks ?? 10}
+              onAuthExpired={(msg) => {
+                if (isDemoMode) {
+                  resetVisitorData();
+                  setDemoSession(null);
+                  setDemoNotice(msg || "Your demo session expired. Start a new one anytime.");
+                } else {
+                  resetVisitorData();
+                  setAuthSession(null);
+                  setAuthNotice(msg || "Your session ended. Please sign in again.");
+                }
+              }}
+              onOpenPayment={(paymentId) => {
+                setSelectedPaymentId(paymentId);
+                setActiveView("payments");
+              }}
+            />
           ) : null}
 
           {activeView === "webhooks" ? (

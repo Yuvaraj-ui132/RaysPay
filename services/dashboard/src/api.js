@@ -87,3 +87,26 @@ export function refundPayment(paymentId) {
     method: "POST"
   });
 }
+
+export function listPaymentLinks() {
+  return requestJson("/api/payment-links");
+}
+
+export function createPaymentLink({ amountRupees, description, feePayer, expiresAt = null }) {
+  return requestJson("/api/payment-links", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      amountRupees,
+      description,
+      feePayer,
+      ...(expiresAt ? { expiresAt } : {})
+    })
+  });
+}
+
+export function deactivatePaymentLink(linkId) {
+  return requestJson(`/api/payment-links/${encodeURIComponent(linkId)}/deactivate`, {
+    method: "POST"
+  });
+}

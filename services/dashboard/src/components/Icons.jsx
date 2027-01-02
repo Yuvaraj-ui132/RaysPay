@@ -45,6 +45,20 @@ export function IconLedger() {
   );
 }
 
+export function IconLink() {
+  return (
+    <svg className="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M8.5 11.5L11.5 8.5M7.2 14.3L5.6 15.9a2.8 2.8 0 0 1-4-4l1.6-1.6a2.8 2.8 0 0 1 4 0M12.8 5.7l1.6-1.6a2.8 2.8 0 0 1 4 4l-1.6 1.6a2.8 2.8 0 0 1-4 0"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function IconSun() {
   return (
     <svg className="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">

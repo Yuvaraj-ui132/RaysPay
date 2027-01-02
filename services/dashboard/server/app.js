@@ -176,6 +176,7 @@ export function createDashboardApp({
   const cookieSecure = Boolean(config.cookieSecure);
   const maxRupees = demoMode ? (config.demoMaxAmountRupees ?? 1000) : MAX_RUPEES;
   const maxPaymentsPerSession = config.demoMaxPaymentsPerSession ?? 20;
+  const maxPaymentLinksPerSession = config.demoMaxPaymentLinksPerSession ?? 10;
   const sessionTtlMs = config.demoSessionTtlMs ?? 30 * 60 * 1000;
 
   const allowedHostSet = new Set(
@@ -1051,6 +1052,227 @@ export function createDashboardApp({
       });
     } catch {
       if (demoMode && session) session.paymentCount = Math.max(0, session.paymentCount - 1);
+      return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
+    }
+  });
+
+  function sanitizePaymentLink(raw) {
+    return {
+      id: raw.id,
+      publicId: raw.public_id ?? raw.publicId ?? null,
+      url: isSafeHttpUrl(raw.url) ? raw.url : null,
+      amountPaise: Number(raw.amount ?? 0),
+      currency: raw.currency ?? "INR",
+      description: typeof raw.description === "string" ? raw.description : "",
+      feePayer: raw.fee_payer === "customer" ? "customer" : "merchant",
+      status: typeof raw.status === "string" ? raw.status : "active",
+      expiresAt: raw.expires_at ?? null,
+      deactivatedAt: raw.deactivated_at ?? null,
+      paidPaymentId: raw.paid_payment_id ?? null,
+      createdAt: raw.created_at ?? null
+    };
+  }
+
+  function validateCreatePaymentLinkBody(body, maxAmountRupees) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return { ok: false, message: "Request body must be a JSON object" };
+    }
+    const allowedKeys = new Set(["amountRupees", "description", "feePayer", "expiresAt"]);
+    for (const key of Object.keys(body)) {
+      if (!allowedKeys.has(key)) {
+        return { ok: false, message: "Unknown field in request body" };
+      }
+    }
+    const { amountRupees, description, feePayer = "merchant", expiresAt = null } = body;
+    if (typeof amountRupees !== "number" || !Number.isInteger(amountRupees)) {
+      return { ok: false, message: "amountRupees must be an integer" };
+    }
+    if (amountRupees < MIN_RUPEES || amountRupees > maxAmountRupees) {
+      return { ok: false, message: `amountRupees must be between ${MIN_RUPEES} and ${maxAmountRupees}` };
+    }
+    if (typeof description !== "string") {
+      return { ok: false, message: "description is required" };
+    }
+    const trimmedDesc = description.trim();
+    if (trimmedDesc.length < 1 || trimmedDesc.length > 255) {
+      return { ok: false, message: "description must be between 1 and 255 characters" };
+    }
+    if (typeof feePayer !== "string" || !ALLOWED_FEE_PAYERS.has(feePayer)) {
+      return { ok: false, message: "feePayer must be merchant or customer" };
+    }
+    let normalizedExpiresAt = null;
+    if (expiresAt !== null && expiresAt !== undefined && String(expiresAt).trim() !== "") {
+      const parsed = new Date(String(expiresAt).trim());
+      if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= nowFn()) {
+        return { ok: false, message: "expiresAt must be a valid future timestamp" };
+      }
+      if (parsed.getTime() > nowFn() + 365 * 24 * 60 * 60 * 1000) {
+        return { ok: false, message: "expiresAt cannot be more than 365 days in the future" };
+      }
+      normalizedExpiresAt = parsed.toISOString();
+    }
+    return {
+      ok: true,
+      amountPaise: amountRupees * 100,
+      description: trimmedDesc,
+      feePayer,
+      expiresAt: normalizedExpiresAt
+    };
+  }
+
+  app.get("/api/payment-links", authSessionLimiter, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const resolved = await resolveContext(req, res);
+    if (!resolved) return;
+    const { context, session, clientIp, isAuthSession } = resolved;
+    try {
+      const upstream = await fetchFn(`${config.paymentsBaseUrl}/v1/payment-links?limit=100`, {
+        headers: buildPaymentsHeaders({ token: context.apiKey, clientIp }),
+        signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
+      });
+      if (upstream.status === 401 && isAuthSession) {
+        return handleUpstreamAuthFailure(res, session);
+      }
+      if (upstream.status === 429) {
+        return forwardRateLimit(upstream, res);
+      }
+      if (!upstream.ok) {
+        return sendError(res, 502, "UPSTREAM_ERROR", "Could not load payment links");
+      }
+      const json = await upstream.json();
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      return res.status(200).json({
+        data: rows.map(sanitizePaymentLink),
+        ...(demoMode && session
+          ? {
+              paymentLinkCount: Math.max(session.paymentLinkCount ?? 0, rows.length),
+              maxPaymentLinks: maxPaymentLinksPerSession,
+              maxAmountRupees: maxRupees
+            }
+          : {})
+      });
+    } catch {
+      return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
+    }
+  });
+
+  app.post("/api/payment-links", postLimiter, express.json({ limit: "16kb" }), async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const resolved = await resolveContext(req, res);
+    if (!resolved) return;
+    const { context, session, clientIp, isAuthSession } = resolved;
+
+    const validation = validateCreatePaymentLinkBody(req.body, maxRupees);
+    if (!validation.ok) {
+      return sendError(res, 400, "INVALID_REQUEST", validation.message);
+    }
+
+    if (demoMode && session) {
+      const current = session.paymentLinkCount ?? 0;
+      if (current >= maxPaymentLinksPerSession) {
+        return sendError(
+          res,
+          429,
+          "DEMO_PAYMENT_LINK_LIMIT_REACHED",
+          `Demo session limit reached (${maxPaymentLinksPerSession} payment links max)`
+        );
+      }
+      session.paymentLinkCount = current + 1;
+    }
+
+    try {
+      const payload = {
+        amount: validation.amountPaise,
+        currency: "INR",
+        description: validation.description,
+        fee_payer: validation.feePayer,
+        ...(validation.expiresAt ? { expires_at: validation.expiresAt } : {})
+      };
+      const upstream = await fetchFn(`${config.paymentsBaseUrl}/v1/payment-links`, {
+        method: "POST",
+        headers: buildPaymentsHeaders({
+          token: context.apiKey,
+          clientIp,
+          extra: { "Content-Type": "application/json" }
+        }),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
+      });
+      if (upstream.status === 401 && isAuthSession) {
+        return handleUpstreamAuthFailure(res, session);
+      }
+      if (upstream.status === 429) {
+        if (demoMode && session) session.paymentLinkCount = Math.max(0, (session.paymentLinkCount ?? 1) - 1);
+        return forwardRateLimit(upstream, res);
+      }
+      if (upstream.status !== 201) {
+        if (demoMode && session) session.paymentLinkCount = Math.max(0, (session.paymentLinkCount ?? 1) - 1);
+        const errJson = await upstream.json().catch(() => null);
+        return sendError(
+          res,
+          upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502,
+          errJson?.code ?? "UPSTREAM_ERROR",
+          errJson?.message ?? "Could not create payment link"
+        );
+      }
+      const created = sanitizePaymentLink(await upstream.json());
+      if (!created.url) {
+        if (demoMode && session) session.paymentLinkCount = Math.max(0, (session.paymentLinkCount ?? 1) - 1);
+        return sendError(res, 502, "UPSTREAM_ERROR", "Invalid payment link URL returned");
+      }
+      return res.status(201).json({
+        ...created,
+        ...(demoMode && session
+          ? { paymentLinkCount: session.paymentLinkCount, maxPaymentLinks: maxPaymentLinksPerSession }
+          : {})
+      });
+    } catch {
+      if (demoMode && session) session.paymentLinkCount = Math.max(0, (session.paymentLinkCount ?? 1) - 1);
+      return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
+    }
+  });
+
+  app.post("/api/payment-links/:id/deactivate", postLimiter, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const resolved = await resolveContext(req, res);
+    if (!resolved) return;
+    const { context, session, clientIp, isAuthSession } = resolved;
+    const linkId = String(req.params.id ?? "").trim();
+    if (!UUID_RE.test(linkId)) {
+      return sendError(res, 400, "INVALID_REQUEST", "Invalid payment link ID");
+    }
+    try {
+      const upstream = await fetchFn(
+        `${config.paymentsBaseUrl}/v1/payment-links/${encodeURIComponent(linkId)}/deactivate`,
+        {
+          method: "POST",
+          headers: buildPaymentsHeaders({ token: context.apiKey, clientIp }),
+          signal: AbortSignal.timeout(config.upstreamTimeoutMs ?? 5000)
+        }
+      );
+      if (upstream.status === 401 && isAuthSession) {
+        return handleUpstreamAuthFailure(res, session);
+      }
+      if (upstream.status === 429) {
+        return forwardRateLimit(upstream, res);
+      }
+      if (upstream.status === 404) {
+        return sendError(res, 404, "NOT_FOUND", "Payment link not found");
+      }
+      if (upstream.status === 409) {
+        const errJson = await upstream.json().catch(() => null);
+        return sendError(
+          res,
+          409,
+          errJson?.code ?? "PAYMENT_LINK_ALREADY_PAID",
+          errJson?.message ?? "This payment link has already been paid and cannot be deactivated"
+        );
+      }
+      if (!upstream.ok) {
+        return sendError(res, 502, "UPSTREAM_ERROR", "Could not deactivate payment link");
+      }
+      return res.status(200).json(sanitizePaymentLink(await upstream.json()));
+    } catch {
       return sendError(res, 503, "SERVICE_UNAVAILABLE", "Payments service unavailable");
     }
   });
