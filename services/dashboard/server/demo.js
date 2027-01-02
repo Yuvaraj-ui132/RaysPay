@@ -300,6 +300,7 @@ export function createDemoSessionManager({
         createdAt,
         expiresAt,
         paymentCount: 0,
+        paymentLinkCount: 0,
         expired: false,
         context
       };
@@ -382,6 +383,8 @@ export function createDemoSessionManager({
       expiresAt: new Date(session.expiresAt).toISOString(),
       paymentCount: session.paymentCount,
       maxPayments: config.demoMaxPaymentsPerSession ?? 20,
+      paymentLinkCount: session.paymentLinkCount ?? 0,
+      maxPaymentLinks: config.demoMaxPaymentLinksPerSession ?? 10,
       maxAmountRupees: config.demoMaxAmountRupees ?? 1000,
       sessionTtlMinutes: Math.max(1, Math.round(ttlMs / 60_000))
     };
